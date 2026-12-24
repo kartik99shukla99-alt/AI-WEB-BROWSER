@@ -1,53 +1,104 @@
 # Sahayak
 
-Sahayak is a Chrome Manifest V3 side-panel assistant. It reads the current supported page on request and can summarize it, answer page-grounded questions, explain, translate, and draft from selected text. It also supports questions about the visible screen and user-approved browser actions.
+Sahayak is a Chrome Manifest V3 side-panel assistant. It reads supported pages when requested and helps users understand page content and take browser actions with approval.
 
-## Build and load locally
+The side panel has a dark-purple navigation drawer that opens over the lavender workspace. When closed, it leaves the full workspace width available, including in narrow Chrome side panels. The drawer links to Chat, Browser Actions, Summarize, Profile, Skills, and Settings.
+
+## Features
+
+- Summarize a supported page and ask follow-up questions grounded in its content.
+- Choose English or Hinglish responses.
+- Explain, translate, or draft from selected page text.
+- Ask Gemini about the visible screen or a user-selected screenshot area.
+- Summarize supported public YouTube videos with Gemini.
+- Map visible page controls and request one browser action at a time. Every action needs approval.
+- Save optional profile fields and declarative skills locally in the current Chrome profile.
+- Review a local history of proposed and performed actions.
+
+The paperclip in Chat attaches selected page text to the next question. The screenshot **+** button lets you drag-select an area before asking a screenshot question.
+
+## Install and run locally
 
 1. Install Node.js 20 or newer.
-2. Run `npm install`.
-3. Run `npm run build` to bundle Mozilla Readability into `dist/content.js`.
-4. In desktop Chrome, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select this project directory.
-5. Open a regular website and click the Sahayak toolbar icon.
+2. From the project directory, install dependencies:
 
-The content script is injected only after you open Sahayak and request page context. Chrome restricted pages and the Chrome Web Store are not accessible. Right-click selected text and choose **Ask Sahayak about selection** to open the panel with that selection.
+   ```sh
+   npm install
+   ```
+
+3. Build the content script:
+
+   ```sh
+   npm run build
+   ```
+
+4. In desktop Chrome, open `chrome://extensions` and enable **Developer mode**.
+5. Choose **Load unpacked** and select the project directory.
+6. Open a regular website and click the Sahayak toolbar icon.
+
+The content script is injected when Sahayak requests page context. Chrome internal pages and the Chrome Web Store are restricted and cannot be read. To use selected-text actions, select text on a page, right-click, and choose **Ask Sahayak about selection**.
 
 ## Configure an AI provider
 
-Open **AI provider and API keys** in the panel, choose a provider, enter its key, and save. Sahayak requests optional access only to configured provider API hosts. Keys are stored in `chrome.storage.local` in this Chrome profile; Chrome does not encrypt or sync this storage. Never commit a key to this repository.
+Open **Settings** from the navigation drawer. Choose a text provider, enter its API key and model settings, then save. Sahayak requests optional access only to the provider hosts it needs.
 
-- Create a Gemini key in [Google AI Studio](https://aistudio.google.com/app/apikey). Gemini is the default text provider. Text and vision model IDs can be edited in settings.
-- A Groq key is optional and text-only. Groq receives page context if selected as provider or enabled as the explicit fallback.
-- Public YouTube summaries use Gemini video understanding. Private, unlisted, inaccessible, or unsupported videos may fail; the panel reports provider errors without claiming a summary was made.
-- Screenshot questions use the configured Gemini vision model. Leave the area unselected to send the visible viewport, or click **+** and drag over a specific area. Sahayak crops the capture before sending it with the question and does not save the screenshot. Area selections are cleared after use and rejected if the tab, page, or viewport size changes.
+- Create a Gemini key in [Google AI Studio](https://aistudio.google.com/app/apikey). Gemini is the default text provider. Text and vision model IDs are editable in Settings.
+- Groq is an optional text-only provider or fallback. Page context may be sent to Groq when it is selected or fallback is enabled.
+- Screenshot questions require a Gemini key and a vision-capable model. Leave the area unselected to send the visible viewport, or click **+** and drag over a specific area. Sahayak crops the capture before sending it with the question. Screenshots are not saved, and an area selection is rejected if the tab, page, or viewport size changes.
+- Public YouTube summaries use Gemini video understanding. Private, unlisted, inaccessible, or unsupported videos may fail; Sahayak reports provider errors instead of claiming a summary succeeded.
 
-For API details see Google's [Gemini text generation](https://ai.google.dev/gemini-api/docs/text-generation) and [video understanding](https://ai.google.dev/gemini-api/docs/video-understanding) guides, and Groq's [chat completion API reference](https://console.groq.com/docs/api-reference).
+For provider details, see Google's [Gemini text generation](https://ai.google.dev/gemini-api/docs/text-generation) and [video understanding](https://ai.google.dev/gemini-api/docs/video-understanding) guides, and Groq's [chat completion API reference](https://console.groq.com/docs/api-reference).
 
-Page content and selected text are sent to the selected provider only when you request an AI response. Selected-text quick actions send the selected excerpt, not the full page body. Follow-up requests may include a short in-memory conversation history.
+## Privacy
 
-## Action mode
+API keys are stored in `chrome.storage.local` in the current Chrome profile. Chrome does not encrypt or sync this storage. Never commit API keys to the repository.
 
-Open the **Action** tab, describe a task, and review the proposed next step. **Approve** performs that single step, **Skip** discards it and requests another proposal, and **Stop task** prevents subsequent proposals. Each proposal is bound to a page snapshot, tab, and short-lived approval token. The extension rechecks the target before execution.
+Page content and selected text are sent to the selected provider only when a requested feature needs them. Selected-text quick actions send the selected excerpt instead of the full page body. Follow-up requests may include a short in-memory conversation history.
 
-The initial action set supports safe standalone button clicks, non-sensitive text fills, dropdown choices, and checking eligible checkboxes. Links, form submission, payment, deletion, publishing, consent, account/security changes, and sensitive pages/fields are blocked. Every action requires individual approval. Action history stores status, action type, and the target label, but not field values or page URLs.
+Profile fields stay local unless an enabled saved skill maps a field for a skill the user explicitly runs. That mapped value is included in the provider request for that skill and shown in the proposed-action preview. Action history stores the status, action type, and target label; it does not store field values or page URLs.
 
-## Local profile and saved skills
+## Browser actions
 
-Open **Local profile and saved skills** in the Action tab to edit optional name, email, and phone fields. Each field has an enable checkbox and a sensitivity label. Clear profile removes all values. Credentials, passwords, payment information, and government identifiers are not supported.
+Open **Browser Actions**, describe a task, and review each proposed step. **Approve** performs that step, **Skip** discards it and requests another proposal, and **Stop task** prevents further proposals. Each approval is tied to a page snapshot, tab, and short-lived token. Sahayak rechecks the target before execution.
 
-Saved skills are declarative task templates with an allowed action set and an optional field mapping. Skills can be edited, disabled, run, or cleared. Profile values are resolved locally by the extension worker and are added to a provider request only for an explicitly run skill with an enabled matching mapping. The proposed value is shown for review, and every individual action still requires approval. The model cannot widen the skill's allowed action types or invent a mapped fill value.
+The supported action set includes safe standalone button clicks, non-sensitive text fills, dropdown choices, and eligible checkboxes. Links, form submission, payment, deletion, publishing, consent, account or security changes, sensitive pages, and protected fields are blocked. Every action needs separate approval.
+
+## Profile and saved skills
+
+Open **Profile** to edit optional name, email, and phone fields. Each field has an enable control and sensitivity label. **Clear profile** removes the stored values. Credentials, passwords, payment information, and government identifiers are not supported.
+
+Open **Skills** to create or edit declarative task templates, set allowed action types, and optionally map a profile field to a visible page field. Skills can be enabled, disabled, run, or cleared. A skill cannot expand its action allowlist or invent a mapped fill value, and every proposed browser action still requires approval.
 
 ## Release and project page
 
-Run `npm run release:package` on Windows to build and create `sahayak-v<manifest-version>-chrome.zip`. Upload that ZIP to a GitHub Release; it contains the manifest, source runtime files, and built content script. The ZIP is ignored by Git so generated archives do not enter normal commits.
+On Windows, run the following command to build and package the extension:
 
-The landing page source is [`docs/index.html`](docs/index.html). The workflow in `.github/workflows/pages.yml` deploys the `docs` folder when its files change on `main`. Choose **GitHub Actions** as the Pages build source to publish the project page.
+```sh
+npm run release:package
+```
+
+This creates `sahayak-v<manifest-version>-chrome.zip`, containing the manifest, runtime source files, and built content script. Upload the ZIP to a GitHub Release. Generated ZIP files are ignored by Git.
+
+The landing page is [`docs/index.html`](docs/index.html). The [Pages workflow](.github/workflows/pages.yml) deploys the `docs` directory when it changes on `main`. In the repository settings, open **Pages** and choose **GitHub Actions** as the build source.
 
 ## Development checks
 
-- `npm test` runs unit tests for page safety, provider requests, message validation, and approval flow.
-- `npm run build` builds the content script used by Chrome.
+Run the unit tests:
 
-If the panel says **Page unavailable** after visiting a Chrome restricted page, return to a regular website and click **Refresh**. Refresh queries the active tab again and clears old page details while it checks access.
+```sh
+npm test
+```
 
-Phase 4 manual acceptance still needs to be completed in Chrome before publishing a release: test a practice form, verify a mapped profile fill preview and approval, and check restricted and sensitive cases.
+Build the extension:
+
+```sh
+npm run build
+```
+
+## Troubleshooting
+
+If the panel says **Page unavailable** after visiting a restricted Chrome page, return to a regular website and click **Refresh**. Refresh checks the currently active tab and clears old page details while access is checked.
+
+If an AI request fails, confirm the selected provider, API key, model ID, and provider-host permission in **Settings**. Screenshot questions need Gemini vision access; Groq is text-only.
+
+Before publishing a release, complete the manual Chrome checks in [`docs/release-verification.md`](docs/release-verification.md), including the practice form and blocked sensitive or restricted cases.

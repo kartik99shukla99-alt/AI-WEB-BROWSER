@@ -14,8 +14,11 @@ const ui = {
   refresh: $("refresh-button"), title: $("page-title"), url: $("page-url"), status: $("status-message"),
   dot: $("page-status-dot"), meta: $("context-meta"), language: $("language-select"),
   selectionCard: $("selection-card"), selection: $("selection-text"), clearSelection: $("clear-selection"),
+  aiReadiness: $("ai-readiness"), modeTabs: document.querySelector(".mode-tabs"),
+  nav: $("sahayak-nav"), navToggle: $("navigation-toggle"), navBackdrop: $("nav-backdrop"),
+  attachedSelection: $("attached-selection"), attachSelection: $("attach-selection"), removeAttachment: $("remove-attachment"),
   details: $("context-details"), preview: $("page-text-preview"), conversation: $("conversation"),
-  prompt: $("prompt-input"), send: $("send-button"), summarize: $("summarize-button"),
+  prompt: $("prompt-input"), send: $("send-button"), summarize: $("quick-summarize"),
   screenshotQuestion: $("screenshot-question"), screenshotAsk: $("screenshot-ask"), screenshotSelectArea: $("screenshot-select-area"),
   screenshotRegionStatus: $("screenshot-region-status"),
   youtubeUrl: $("youtube-url"), youtube: $("youtube-button"), assistantStatus: $("assistant-status"),
@@ -32,7 +35,7 @@ const ui = {
   saveProfile: $("save-profile"), clearProfile: $("clear-profile"), profileStatus: $("profile-status"),
   existingSkill: $("skill-existing"), skillName: $("skill-name"), skillTemplate: $("skill-template"),
   skillMapLabel: $("skill-map-label"), skillMapField: $("skill-map-field"), saveSkill: $("save-skill"), clearSkills: $("clear-skills"),
-  skillStatus: $("skill-status"), skillList: $("saved-skill-list")
+  skillStatus: $("skill-status"), skillList: $("saved-skill-list"), refreshActionLog: $("refresh-action-log")
 };
 
 let savedLanguage = "en";
@@ -47,6 +50,8 @@ let currentActionTaskText = "";
 let currentSkillId = "";
 let currentTabId = null;
 let selectedScreenshotRegion = null;
+let attachedText = "";
+let activeView = "chat";
 
 const profileInputMap = {
   name: ["profileName", "profileNameEnabled"],
@@ -85,6 +90,11 @@ function showSelection(text) {
   ui.selectionCard.hidden = !selectedText;
 }
 
+function showAttachment(text) {
+  attachedText = String(text || "").slice(0, 12_000);
+  ui.attachedSelection.hidden = !attachedText;
+}
+
 async function loadPage() {
   ui.refresh.disabled = true;
   ui.meta.hidden = true;
@@ -92,8 +102,8 @@ async function loadPage() {
   ui.title.textContent = "Loading current page...";
   ui.url.textContent = "";
   ui.preview.textContent = "";
-  ui.selectionCard.hidden = true;
-  ui.selection.textContent = "";
+  showSelection("");
+  showAttachment("");
   ui.dot.className = "status-dot";
   currentTabId = null;
   selectedScreenshotRegion = null;
@@ -139,6 +149,14 @@ function setBusy(value) {
   ui.screenshotSelectArea.disabled = value;
   ui.youtube.disabled = value;
   document.querySelectorAll(".quick-actions button").forEach((button) => { button.disabled = value; });
+}
+
+function updateReadiness(settings) {
+  const textReady = settings.provider === "groq" ? Boolean(settings.groqApiKey) : Boolean(settings.geminiApiKey);
+  ui.aiReadiness.classList.toggle("ready", textReady);
+  const indicator = ui.aiReadiness.querySelector("i");
+  ui.aiReadiness.textContent = textReady ? "AI ready" : "Add provider key";
+  ui.aiReadiness.prepend(indicator);
 }
 
 async function runTask(task, options = {}) {
@@ -195,6 +213,7 @@ async function loadProviderSettings() {
   ui.groqKey.value = settings.groqApiKey;
   ui.groqModel.value = settings.groqModel;
   ui.fallback.checked = settings.fallbackToGroq;
+  updateReadiness(settings);
 }
 
 async function loadPersonalization() {
@@ -299,15 +318,47 @@ function readProviderSettings() {
   };
 }
 
+function setView(view) {
+  closeNavigation();
+  activeView = view;
+  const assistantView = view === "chat" || view === "action";
+  ui.modeTabs.hidden = !assistantView;
+  ui.chatPanel.hidden = view !== "chat";
+  ui.actionPanel.hidden = view !== "action";
+  ui.chatTab.classList.toggle("active", view === "chat");
+  ui.actionTab.classList.toggle("active", view === "action");
+  ui.chatTab.setAttribute("aria-selected", String(view === "chat"));
+  ui.actionTab.setAttribute("aria-selected", String(view === "action"));
+  $("profile-view").hidden = view !== "profile";
+  $("skills-view").hidden = view !== "skills";
+  $("settings-view").hidden = view !== "settings";
+  document.querySelectorAll(".nav-item").forEach((item) => {
+    const active = item.dataset.nav === view || (view === "action" && item.dataset.nav === "action");
+    item.classList.toggle("active", active);
+    if (active) item.setAttribute("aria-current", "page"); else item.removeAttribute("aria-current");
+  });
+  if (view === "action") loadActionLog();
+}
+
+function closeNavigation() {
+  document.body.classList.remove("nav-open");
+  ui.navToggle.setAttribute("aria-expanded", "false");
+  ui.navToggle.setAttribute("aria-label", "Open navigation");
+  ui.nav.setAttribute("aria-hidden", "true");
+  ui.navBackdrop.hidden = true;
+}
+
+function toggleNavigation() {
+  const open = !document.body.classList.contains("nav-open");
+  document.body.classList.toggle("nav-open", open);
+  ui.navToggle.setAttribute("aria-expanded", String(open));
+  ui.navToggle.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
+  ui.nav.setAttribute("aria-hidden", String(!open));
+  ui.navBackdrop.hidden = !open;
+}
+
 function setMode(mode) {
-  const action = mode === "action";
-  ui.chatTab.classList.toggle("active", !action);
-  ui.actionTab.classList.toggle("active", action);
-  ui.chatTab.setAttribute("aria-selected", String(!action));
-  ui.actionTab.setAttribute("aria-selected", String(action));
-  ui.chatPanel.hidden = action;
-  ui.actionPanel.hidden = !action;
-  if (action) loadActionLog();
+  setView(mode === "action" ? "action" : "chat");
 }
 
 function renderActionMap(map) {
@@ -413,9 +464,46 @@ async function stopActionTask() {
 }
 
 ui.refresh.addEventListener("click", loadPage);
+ui.navToggle.addEventListener("click", toggleNavigation);
+ui.navBackdrop.addEventListener("click", closeNavigation);
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeNavigation(); });
 ui.chatTab.addEventListener("click", () => setMode("chat"));
 ui.actionTab.addEventListener("click", () => setMode("action"));
+document.querySelectorAll(".nav-item").forEach((item) => {
+  item.addEventListener("click", () => {
+    if (item.dataset.task === "summarize") {
+      setView("chat");
+      runTask("summarize", { label: "Summarize this page" });
+      return;
+    }
+    setView(item.dataset.nav || "chat");
+  });
+});
 ui.clearSelection.addEventListener("click", () => showSelection(""));
+ui.attachSelection.addEventListener("click", () => {
+  if (!selectedText) {
+    ui.assistantStatus.className = "phase-note error";
+    ui.assistantStatus.textContent = "Select page text and use the Sahayak context menu, then attach it here.";
+    return;
+  }
+  showAttachment(selectedText);
+  ui.assistantStatus.className = "phase-note";
+  ui.assistantStatus.textContent = "Selected text attached to your next page question.";
+});
+ui.removeAttachment.addEventListener("click", () => showAttachment(""));
+$("quick-explain").addEventListener("click", () => runTask("explain", { selectedText, label: "Explain selected text" }));
+$("quick-translate").addEventListener("click", () => runTask("translate", { selectedText, label: "Translate selected text" }));
+$("quick-screenshot").addEventListener("click", () => {
+  setView("chat");
+  ui.screenshotSelectArea.click();
+});
+$("quick-youtube").addEventListener("click", () => {
+  setView("chat");
+  ui.youtubeUrl.scrollIntoView({ block: "center", behavior: "smooth" });
+  ui.youtubeUrl.focus();
+  ui.assistantStatus.className = "phase-note";
+  ui.assistantStatus.textContent = "Paste a public YouTube video link below to summarize it.";
+});
 ui.language.addEventListener("change", async () => {
   ui.language.disabled = true;
   try {
@@ -448,6 +536,7 @@ ui.saveSettings.addEventListener("click", async () => {
     const response = await callWorker("SAVE_PROVIDER_SETTINGS", { settings });
     if (!response?.ok) throw new Error(response?.error || "Provider settings could not be saved.");
     ui.settingsStatus.textContent = "Settings saved on this device.";
+    updateReadiness(response.settings);
   } catch (error) {
     ui.settingsStatus.className = "inline-status error";
     ui.settingsStatus.textContent = error?.message || "Provider settings could not be saved.";
@@ -515,7 +604,9 @@ ui.send.addEventListener("click", () => {
   const text = ui.prompt.value.trim();
   if (!text) return;
   ui.prompt.value = "";
-  runTask("ask", { userText: text });
+  const attachment = attachedText;
+  showAttachment("");
+  runTask("ask", { userText: text, selectedText: attachment });
 });
 ui.prompt.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {
@@ -544,6 +635,7 @@ ui.actionStart.addEventListener("click", () => {
   startActionTask(ui.actionTask.value);
 });
 ui.actionStop.addEventListener("click", stopActionTask);
+ui.refreshActionLog.addEventListener("click", loadActionLog);
 ui.approveAction.addEventListener("click", async () => {
   if (!pendingProposal || !actionTaskRunning) return;
   const current = pendingProposal;
