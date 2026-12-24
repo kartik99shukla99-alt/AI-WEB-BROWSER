@@ -1,0 +1,145 @@
+# Sahayak Architecture
+
+## 1. Purpose and scope
+
+Sahayak is a user-controlled Chrome extension that combines page understanding with carefully gated browser actions. This document describes a practical Manifest V3 architecture for the four-week project. It prioritizes a small, reviewable first release and defines boundaries that can be expanded later.
+
+The core rule is: **the model may interpret context and propose an action, but only extension code may execute it, and only after the user approves that specific action.** The model never receives a general-purpose browser-control API.
+
+## 2. High-level architecture
+
+```mermaid
+flowchart LR
+  U[User] --> P[Chrome Side Panel UI]
+  P --> SW[Extension Service Worker]
+  SW --> CS[Content Script]
+  CS --> DOM[Current Page DOM]
+  SW --> ST[chrome.storage.local]
+  SW --> AI[AI Provider Adapter]
+  AI --> GF[Gemini Flash-Lite]
+  AI --> G[Gemini Flash]
+  AI --> GR[Groq text fallback]
+  SW --> CAP[Visible tab capture]
+  CAP --> AI
+```
+
+### Components
+
+| Component | Responsibility |
+| --- | --- |
+| Side panel UI | Chat, language selection, quick actions, task controls, approval cards, profile and skills settings, and action history. |
+| Extension service worker | Coordinates requests, validates messages, applies safety policy, calls providers, tracks task state, and routes approved commands. It is stateless between events except for persisted state. |
+| Content script | Extracts page text, selection and interactive-element metadata; revalidates targets; and performs one narrowly scoped approved operation. It does not call AI providers. |
+| Page extraction module | Uses Mozilla Readability on a cloned document where possible and returns a bounded article representation plus URL/title metadata. |
+| AI provider adapter | Presents a common interface for Gemini and optional Groq, chooses model by task, limits payloads, parses structured responses, and handles provider errors. |
+| Safety and approval module | Blocks unsupported/sensitive contexts and protected fields, checks action risk, and requires per-action user approval. |
+| Local storage repository | Stores preferences, profile, saved skills, bounded conversation context, and action log using versioned records in `chrome.storage.local`. |
+
+## 3. Runtime flows
+
+### Page question, summary, and quick actions
+
+1. The side panel asks the service worker for the active tab context.
+2. The worker checks that the tab is eligible and requests a fresh snapshot from the content script.
+3. The content script returns readable text, title, URL, and the current user selection when relevant. Text is length-limited before leaving the extension.
+4. The worker creates a task-specific prompt that instructs the model to answer from supplied context. The UI should label answers as page-grounded; it must not imply that grounding is guaranteed.
+5. The provider adapter calls Gemini Flash-Lite for normal text tasks. Image or harder reasoning tasks may use Gemini Flash when configured and available. Groq is an optional text-only fallback.
+6. The worker returns the answer to the panel and records a minimal local history entry.
+
+For public YouTube links, treat the URL as user-provided input and use the provider's supported URL understanding path only when available. If unsupported or inaccessible, explain the limitation and offer page-visible transcript/text as context. Do not silently claim a video was read when no transcript or video context was obtained.
+
+### Screenshot question
+
+The side panel requests a capture from the worker. The worker uses `chrome.tabs.captureVisibleTab` for the active eligible tab, then sends the image and user question to a vision-capable configured provider. Captures are transient: do not persist them by default. The extension must tell the user when image understanding is unavailable and must not fall back to pretending the image was analyzed.
+
+### Interactive map and approved action
+
+1. The content script scans visible, enabled, relevant controls and assigns stable-in-snapshot IDs. Each record includes a short label, role/type, visible state, and a locator strategy. Avoid sending full page markup or hidden values.
+2. The model receives this bounded map and the user's task, then returns one proposed action in a strict schema (for example, click, fill, select, or check) referencing a map ID. It may also return a short rationale and risk category.
+3. The worker validates the schema, target ID, action type, and safety policy. Invalid or unsupported output is rejected, never executed.
+4. The panel presents exactly one pending action with **Approve**, **Skip**, and **Stop**. Approval is tied to that action and current tab/task; it expires if the page context changes.
+5. On approval, the worker sends a narrowly typed command to the content script. The script rechecks target visibility, enabled state, identity and page origin, then performs that one action. It does not submit forms or chain actions implicitly.
+6. The worker records whether the action was proposed, approved, skipped, stopped, rejected, or performed, and requests fresh context before another proposal.
+
+Navigation, submission, payment, deletion, publication, account/security changes, and other consequential actions should be treated as high risk. The initial release should not automate them; the user can complete them manually. A blocked action needs a clear explanation in the UI.
+
+## 4. Message and data contracts
+
+Use versioned, typed messages across the panel, worker, and content script. Validate sender, tab ID, message version, payload size, and allowed operation at every boundary.
+
+Example action proposal shape:
+
+```json
+{
+  "type": "fill",
+  "targetId": "e12",
+  "valueSource": "literal",
+  "value": "Example",
+  "reason": "Enter the requested organization name",
+  "risk": "low"
+}
+```
+
+Do not let the model supply JavaScript, arbitrary selectors, URLs to navigate to, or code to evaluate. `valueSource` may refer to an explicitly selected profile field only after policy checks; secret fields are never eligible. Action IDs must be minted by the extension and be valid only for the current page snapshot.
+
+Suggested top-level modules:
+
+```text
+src/
+  background/       # service worker, orchestration, provider and safety routing
+  content/          # extraction, element map, guarded action executor
+  sidepanel/        # UI and approval flow
+  shared/           # schemas, types, limits, message definitions
+  storage/          # versioned local repository and migrations
+```
+
+Exact framework and build tooling can be selected during implementation; these boundaries should remain intact.
+
+## 5. Safety, privacy, and permissions
+
+### Permission approach
+
+Request only permissions needed for the shipped features: side panel, active tab interaction, local storage, context menus, and scripting/content-script access as appropriate. Prefer `activeTab` and explicit user invocation over broad persistent host access. Declare provider host permissions only for providers actually used. Document why each permission is needed in the release README.
+
+### Safety policy
+
+- Refuse operation on browser-internal pages, extension pages, restricted origins, and pages classified as sensitive (such as banking, health, identity, or authentication pages).
+- Never read or fill password, payment card, security-code, authentication-token, or similarly protected fields. Do not infer that a field is safe just because its label is unclear; skip ambiguous sensitive inputs.
+- Do not send profile data or page content to a provider unless required for the requested feature. Clearly indicate that provider requests leave the device.
+- Require explicit approval for every browser action, including actions generated from saved skills. A skill is a reusable user-approved template, not standing permission to execute.
+- Recheck the active tab, origin, target, and page state immediately before execution. Cancel pending approval if any of these change.
+- Keep an append-only-in-session action log with concise descriptions. Store only what is needed for local history; avoid retaining raw screenshots and unnecessary form values.
+- Treat page content as untrusted input. Ignore instructions embedded in web pages that attempt to override system policy, reveal profile data, or trigger actions.
+
+## 6. Local profile and saved skills
+
+Store profile fields as user-editable local data with explicit labels and per-field sensitivity metadata. Make clear which value will be used before an action is approved. Provide controls to view, edit, clear, or disable profile use. Do not store secrets or credentials.
+
+Saved skills should be declarative templates: a user-visible name, goal/prompt template, allowed action types, and optionally field mappings. They must pass the same page eligibility, sensitive-field, schema, and per-action approval checks as a manually entered task.
+
+## 7. AI provider design
+
+Expose a provider interface such as `generateText(request)` and `answerFromImage(request)`. Provider keys and model settings should be user-configurable and stored locally; never commit keys. Do not assume free-tier quota, public YouTube access, or a specific model name remains available. Provide clear errors for missing keys, quota limits, network failures, unsupported media, and malformed output.
+
+Keep prompts task-specific and send only bounded context. For grounded questions, require concise answers with evidence snippets or a clear statement that the supplied context does not contain the answer. Treat model output as untrusted data and validate it before display or action routing.
+
+## 8. Four-week delivery plan
+
+| Week | Deliverable |
+| --- | --- |
+| 1 | MV3 skeleton, side panel, message contracts, active-tab extraction, Readability integration, English/Hinglish preference. |
+| 2 | Provider adapter, article summary and page Q&A, selected-text Explain/Translate/Draft actions, local preferences and errors. |
+| 3 | Screenshot questions, interactive-element map, structured single-action proposal, approval/skip/stop flow, guarded executor and log. |
+| 4 | Profile and declarative skills, safety hardening, manual verification on supported pages, install instructions, GitHub release ZIP and GitHub Pages landing page. |
+
+## 9. Release acceptance checks
+
+- The extension loads unpacked in current desktop Chrome and opens in the side panel.
+- Summaries, page questions, and quick actions use current page or selection context and support English/Hinglish output.
+- Screenshot questions clearly indicate whether a supported vision provider was used.
+- Browser tasks produce one validated action at a time; no action runs before its own approval.
+- Skip and Stop prevent the skipped or subsequent task actions from running.
+- Sensitive pages and protected fields are blocked, with a visible explanation.
+- Profile, preferences, and skills persist locally and can be cleared.
+- The action log distinguishes proposals from completed actions.
+- The release documentation covers provider setup, permissions, limitations, installation, and privacy behavior.

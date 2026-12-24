@@ -1,0 +1,25 @@
+{
+  "name": "ai_web_browser",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "build": "esbuild ./src/content/index.js --bundle --format=iife --outfile=dist/content.js",
+    "build:watch": "esbuild ./src/content/index.js --bundle --format=iife --outfile=dist/content.js --watch",
+    "test": "node --test",
+    "release:package": "npm run build && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@mozilla/readability": "^0.6.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

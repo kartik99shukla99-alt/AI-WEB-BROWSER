@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Sahayak — AI Web Assistant",
+  "version": "0.1.0",
+  "description": "Understand the current page from a Chrome side panel.",
+  "minimum_chrome_version": "116",
+  "permissions": ["activeTab", "scripting", "storage", "contextMenus", "sidePanel"],
+  "optional_host_permissions": [
+    "https://generativelanguage.googleapis.com/*",
+    "https://api.groq.com/*"
+  ],
+  "background": {
+    "service_worker": "src/background/service-worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Open Sahayak"
+  },
+  "side_panel": {
+    "default_path": "src/sidepanel/index.html"
+  }
+}

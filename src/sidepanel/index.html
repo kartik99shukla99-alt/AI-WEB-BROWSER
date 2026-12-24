@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sahayak</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <div class="brand-mark" aria-hidden="true">S</div>
+        <div class="brand-copy"><h1>Sahayak</h1><p>Your page-aware assistant</p></div>
+        <button class="icon-button" id="refresh-button" type="button" title="Refresh page context">Refresh</button>
+      </header>
+
+      <section class="page-card" aria-labelledby="page-heading">
+        <div class="section-heading">
+          <div><p class="eyebrow">CURRENT PAGE</p><h2 id="page-heading">Page context</h2></div>
+          <span class="status-dot" id="page-status-dot" aria-hidden="true"></span>
+        </div>
+        <p class="page-title" id="page-title">Waiting for the active tab...</p>
+        <p class="page-url" id="page-url"></p>
+        <p class="status-message" id="status-message" role="status" aria-live="polite">Getting the current page...</p>
+        <div class="context-meta" id="context-meta" hidden></div>
+      </section>
+
+      <section class="language-row" aria-label="Response language">
+        <label for="language-select">Response language</label>
+        <select id="language-select"><option value="en">English</option><option value="hinglish">Hinglish</option></select>
+      </section>
+
+      <details class="settings-card" id="provider-settings">
+        <summary>AI provider and API keys</summary>
+        <p class="settings-copy">Keys are saved in this Chrome profile's extension storage. They are not synced or encrypted by Chrome. Page text is sent only when you make an AI request.</p>
+        <label for="provider-select">Text provider</label>
+        <select id="provider-select"><option value="gemini">Gemini</option><option value="groq">Groq</option></select>
+        <label for="gemini-key">Gemini API key</label>
+        <input id="gemini-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste Gemini API key" />
+        <label for="gemini-model">Gemini model</label>
+        <input id="gemini-model" type="text" autocomplete="off" spellcheck="false" />
+        <label for="gemini-vision-model">Gemini vision model</label>
+        <input id="gemini-vision-model" type="text" autocomplete="off" spellcheck="false" />
+        <label for="groq-key">Groq API key (optional)</label>
+        <input id="groq-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste Groq API key" />
+        <label for="groq-model">Groq model</label>
+        <input id="groq-model" type="text" autocomplete="off" spellcheck="false" />
+        <label class="check-row"><input id="groq-fallback" type="checkbox" /> Allow Groq fallback if Gemini fails; page context may be sent to Groq.</label>
+        <button id="save-settings" class="secondary-button" type="button">Save provider settings</button>
+        <p id="settings-status" class="inline-status" role="status" aria-live="polite"></p>
+        <p class="provider-links"><a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer">Get a Gemini key</a> <span aria-hidden="true">|</span> <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">Get a Groq key</a></p>
+      </details>
+
+      <section class="selection-card" id="selection-card" hidden>
+        <div class="section-heading compact">
+          <div><p class="eyebrow">FROM YOUR SELECTION</p><h2>Selected text</h2></div>
+          <button class="text-button" id="clear-selection" type="button">Clear</button>
+        </div>
+        <p class="selection-text" id="selection-text"></p>
+        <div class="quick-actions" aria-label="Selected text actions">
+          <button type="button" data-task="explain">Explain</button>
+          <button type="button" data-task="translate">Translate</button>
+          <button type="button" data-task="draft">Draft a reply</button>
+        </div>
+      </section>
+
+      <div class="mode-tabs" role="tablist" aria-label="Sahayak mode">
+        <button id="chat-tab" class="mode-tab active" type="button" role="tab" aria-selected="true" aria-controls="chat-panel">Chat</button>
+        <button id="action-tab" class="mode-tab" type="button" role="tab" aria-selected="false" aria-controls="action-panel">Action</button>
+      </div>
+
+      <section id="chat-panel" class="assistant-card" role="tabpanel" aria-labelledby="assistant-heading">
+        <p class="eyebrow">PAGE ASSISTANT</p>
+        <h2 id="assistant-heading">Ask about this page</h2>
+        <p class="intro-copy">Answers use current page context and your selected response language. Requests are sent to your configured AI provider.</p>
+        <details class="context-details" id="context-details" hidden><summary>Preview extracted page text</summary><p id="page-text-preview"></p></details>
+        <div id="conversation" class="conversation" role="log" aria-live="polite" aria-relevant="additions"></div>
+        <div class="assistant-actions"><button id="summarize-button" class="secondary-button" type="button">Summarize page</button></div>
+        <div class="screenshot-row">
+          <label for="screenshot-question">Ask about the visible screen</label>
+          <input id="screenshot-question" type="text" maxlength="2000" placeholder="What does this chart show?" />
+          <button id="screenshot-ask" class="secondary-button" type="button">Capture screen and ask Gemini</button>
+          <p class="screenshot-note">Only the visible viewport is sent to Gemini for this question. The screenshot is not saved.</p>
+        </div>
+        <div class="composer">
+          <textarea id="prompt-input" rows="2" placeholder="Ask a question about this page"></textarea>
+          <button id="send-button" class="send-button" type="button" aria-label="Send message">Send</button>
+        </div>
+        <p id="assistant-status" class="phase-note" role="status" aria-live="polite"></p>
+        <div class="youtube-row">
+          <label for="youtube-url">Summarize a public YouTube video</label>
+          <input id="youtube-url" type="url" placeholder="https://www.youtube.com/watch?v=..." />
+          <button id="youtube-button" class="secondary-button" type="button">Summarize video with Gemini</button>
+        </div>
+      </section>
+
+      <section id="action-panel" class="assistant-card action-card" role="tabpanel" aria-labelledby="action-heading" hidden>
+        <p class="eyebrow">USER-APPROVED BROWSER ACTIONS</p>
+        <h2 id="action-heading">What should Sahayak do?</h2>
+        <p class="intro-copy">Sahayak maps visible controls and proposes one action at a time. Nothing runs until you approve that step.</p>
+        <label class="action-label" for="action-task">Describe your task</label>
+        <textarea id="action-task" class="action-task" rows="3" placeholder="Example: Fill in my name and choose the preferred delivery option"></textarea>
+        <div class="action-controls">
+          <button id="action-start" class="secondary-button" type="button">Start task</button>
+          <button id="action-stop" class="stop-button" type="button" disabled>Stop task</button>
+        </div>
+        <p id="action-status" class="phase-note" role="status" aria-live="polite"></p>
+        <details class="personalization-card" id="personalization-card">
+          <summary>Local profile and saved skills</summary>
+          <p class="privacy-note">Stored only in this Chrome profile. Profile fields never go to a provider during regular chat. A saved skill sends only its enabled mapped value when needed to propose that skill's requested fill.</p>
+          <fieldset class="profile-fields"><legend>Profile fields</legend>
+            <label class="profile-entry"><span>Name <small>Personal</small></span><input id="profile-name" maxlength="120" autocomplete="off" /><input id="profile-name-enabled" type="checkbox" aria-label="Enable name for saved skills" /></label>
+            <label class="profile-entry"><span>Email <small>Contact</small></span><input id="profile-email" maxlength="254" type="email" autocomplete="off" /><input id="profile-email-enabled" type="checkbox" aria-label="Enable email for saved skills" /></label>
+            <label class="profile-entry"><span>Phone <small>Contact</small></span><input id="profile-phone" maxlength="40" type="tel" autocomplete="off" /><input id="profile-phone-enabled" type="checkbox" aria-label="Enable phone for saved skills" /></label>
+          </fieldset>
+          <div class="personalization-buttons"><button id="save-profile" class="secondary-button" type="button">Save profile</button><button id="clear-profile" class="text-button" type="button">Clear profile</button></div>
+          <p id="profile-status" class="inline-status" role="status" aria-live="polite"></p>
+          <fieldset class="skill-editor"><legend>Saved skill</legend>
+            <label for="skill-existing">Edit a skill</label><select id="skill-existing"><option value="">New skill</option></select>
+            <label for="skill-name">Skill name</label><input id="skill-name" maxlength="80" placeholder="Fill practice contact form" />
+            <label for="skill-template">Task template</label><textarea id="skill-template" rows="2" maxlength="1000" placeholder="Fill the contact form with my saved details"></textarea>
+            <span class="field-label">Allowed action types</span>
+            <div class="skill-action-types"><label><input type="checkbox" value="click" /> Click</label><label><input type="checkbox" value="fill" checked /> Fill</label><label><input type="checkbox" value="select" /> Select</label><label><input type="checkbox" value="check" /> Check</label></div>
+            <label for="skill-map-label">Optional field mapping target label</label><input id="skill-map-label" maxlength="120" placeholder="Email address" />
+            <label for="skill-map-field">Use profile field</label><select id="skill-map-field"><option value="">No mapping</option><option value="name">Name</option><option value="email">Email</option><option value="phone">Phone</option></select>
+            <div class="personalization-buttons"><button id="save-skill" class="secondary-button" type="button">Save skill</button><button id="clear-skills" class="text-button" type="button">Clear all skills</button></div>
+          </fieldset>
+          <p id="skill-status" class="inline-status" role="status" aria-live="polite"></p>
+          <ul id="saved-skill-list" class="saved-skill-list"></ul>
+        </details>
+        <details id="action-map-details" class="context-details" hidden>
+          <summary>Visible interactive map</summary>
+          <ol id="action-map-list" class="action-map-list"></ol>
+        </details>
+        <div id="pending-action" class="pending-action" hidden>
+          <p class="eyebrow">NEXT PROPOSED ACTION</p>
+          <h3 id="pending-title"></h3>
+          <p id="pending-reason" class="pending-reason"></p>
+          <p id="pending-value" class="pending-value" hidden></p>
+          <p class="approval-note">Review the exact target and value. This approval expires if the page changes.</p>
+          <div class="approval-controls">
+            <button id="approve-action" class="approve-button" type="button">Approve</button>
+            <button id="skip-action" class="secondary-button" type="button">Skip</button>
+          </div>
+        </div>
+        <div class="action-history">
+          <h3>Action history</h3>
+          <ol id="action-log-list" class="action-log-list"></ol>
+        </div>
+      </section>
+
+      <footer class="footer-note">Page access starts only when you open Sahayak.</footer>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>
