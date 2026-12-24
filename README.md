@@ -19,7 +19,7 @@ Open **AI provider and API keys** in the panel, choose a provider, enter its key
 - Create a Gemini key in [Google AI Studio](https://aistudio.google.com/app/apikey). Gemini is the default text provider. Text and vision model IDs can be edited in settings.
 - A Groq key is optional and text-only. Groq receives page context if selected as provider or enabled as the explicit fallback.
 - Public YouTube summaries use Gemini video understanding. Private, unlisted, inaccessible, or unsupported videos may fail; the panel reports provider errors without claiming a summary was made.
-- Screenshot questions use the configured Gemini vision model. Only the visible viewport and the user's question are sent for that request. Sahayak does not save the screenshot.
+- Screenshot questions use the configured Gemini vision model. Leave the area unselected to send the visible viewport, or click **+** and drag over a specific area. Sahayak crops the capture before sending it with the question and does not save the screenshot. Area selections are cleared after use and rejected if the tab, page, or viewport size changes.
 
 For API details see Google's [Gemini text generation](https://ai.google.dev/gemini-api/docs/text-generation) and [video understanding](https://ai.google.dev/gemini-api/docs/video-understanding) guides, and Groq's [chat completion API reference](https://console.groq.com/docs/api-reference).
 
@@ -47,5 +47,7 @@ The landing page source is [`docs/index.html`](docs/index.html). The workflow in
 
 - `npm test` runs unit tests for page safety, provider requests, message validation, and approval flow.
 - `npm run build` builds the content script used by Chrome.
+
+If the panel says **Page unavailable** after visiting a Chrome restricted page, return to a regular website and click **Refresh**. Refresh queries the active tab again and clears old page details while it checks access.
 
 Phase 4 manual acceptance still needs to be completed in Chrome before publishing a release: test a practice form, verify a mapped profile fill preview and approval, and check restricted and sensitive cases.

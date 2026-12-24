@@ -16,7 +16,8 @@ const ui = {
   selectionCard: $("selection-card"), selection: $("selection-text"), clearSelection: $("clear-selection"),
   details: $("context-details"), preview: $("page-text-preview"), conversation: $("conversation"),
   prompt: $("prompt-input"), send: $("send-button"), summarize: $("summarize-button"),
-  screenshotQuestion: $("screenshot-question"), screenshotAsk: $("screenshot-ask"),
+  screenshotQuestion: $("screenshot-question"), screenshotAsk: $("screenshot-ask"), screenshotSelectArea: $("screenshot-select-area"),
+  screenshotRegionStatus: $("screenshot-region-status"),
   youtubeUrl: $("youtube-url"), youtube: $("youtube-button"), assistantStatus: $("assistant-status"),
   provider: $("provider-select"), geminiKey: $("gemini-key"), geminiModel: $("gemini-model"), geminiVisionModel: $("gemini-vision-model"),
   groqKey: $("groq-key"), groqModel: $("groq-model"), fallback: $("groq-fallback"),
@@ -44,6 +45,8 @@ let pendingProposal = null;
 let savedSkills = [];
 let currentActionTaskText = "";
 let currentSkillId = "";
+let currentTabId = null;
+let selectedScreenshotRegion = null;
 
 const profileInputMap = {
   name: ["profileName", "profileNameEnabled"],
@@ -86,14 +89,28 @@ async function loadPage() {
   ui.refresh.disabled = true;
   ui.meta.hidden = true;
   ui.details.hidden = true;
+  ui.title.textContent = "Loading current page...";
+  ui.url.textContent = "";
+  ui.preview.textContent = "";
+  ui.selectionCard.hidden = true;
+  ui.selection.textContent = "";
+  ui.dot.className = "status-dot";
+  currentTabId = null;
+  selectedScreenshotRegion = null;
+  ui.screenshotRegionStatus.textContent = "";
   setStatus("Reading the active page...");
   try {
-    const result = await callWorker("GET_PAGE_CONTEXT");
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab?.id) throw new Error("No active browser tab is available.");
+    currentTabId = tab.id;
+    const result = await callWorker("GET_PAGE_CONTEXT", { tabId: tab.id });
     if (!result?.ok) throw new Error(result?.error || "Could not read the page.");
+    if (result.tabId !== tab.id) throw new Error("The active tab changed. Refresh page context again.");
     showContext(result.context);
   } catch (error) {
     ui.title.textContent = "Page unavailable";
     ui.url.textContent = "";
+    ui.preview.textContent = "";
     setStatus(error?.message || "Could not read the active page.", "error");
   } finally {
     ui.refresh.disabled = false;
@@ -119,6 +136,7 @@ function setBusy(value) {
   ui.send.disabled = value;
   ui.summarize.disabled = value;
   ui.screenshotAsk.disabled = value;
+  ui.screenshotSelectArea.disabled = value;
   ui.youtube.disabled = value;
   document.querySelectorAll(".quick-actions button").forEach((button) => { button.disabled = value; });
 }
@@ -439,6 +457,23 @@ ui.saveSettings.addEventListener("click", async () => {
 });
 
 ui.summarize.addEventListener("click", () => runTask("summarize", { label: "Summarize this page" }));
+ui.screenshotSelectArea.addEventListener("click", async () => {
+  ui.screenshotSelectArea.disabled = true;
+  selectedScreenshotRegion = null;
+  ui.screenshotRegionStatus.textContent = "Select an area in the page, or press Esc to cancel...";
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab?.id) throw new Error("No active browser tab is available.");
+    const response = await callWorker("SCREENSHOT_SELECT_REGION", { tabId: tab.id });
+    if (!response?.ok) throw new Error(response?.error || "No screenshot area was selected.");
+    selectedScreenshotRegion = { ...response.region, tabId: response.tabId };
+    ui.screenshotRegionStatus.textContent = "Area selected. It will be cleared after this question or if the page changes.";
+  } catch (error) {
+    ui.screenshotRegionStatus.textContent = error?.message || "Screenshot area selection failed.";
+  } finally {
+    ui.screenshotSelectArea.disabled = false;
+  }
+});
 ui.screenshotAsk.addEventListener("click", async () => {
   const question = ui.screenshotQuestion.value.trim();
   if (!question || busy) {
@@ -453,11 +488,17 @@ ui.screenshotAsk.addEventListener("click", async () => {
   ui.screenshotQuestion.value = "";
   setBusy(true);
   ui.assistantStatus.className = "phase-note";
-  ui.assistantStatus.textContent = "Capturing the current viewport and sending it to Gemini...";
+  ui.assistantStatus.textContent = selectedScreenshotRegion ? "Capturing the selected area and sending it to Gemini..." : "Capturing the current viewport and sending it to Gemini...";
   try {
-    const response = await callWorker("SCREENSHOT_QUESTION", { question });
+    const response = await callWorker("SCREENSHOT_QUESTION", {
+      question,
+      tabId: selectedScreenshotRegion?.tabId ?? currentTabId,
+      region: selectedScreenshotRegion
+    });
     if (!response?.ok) throw new Error(response?.error || "Screenshot was not analyzed.");
-    addMessage("assistant", response.answer, "Gemini vision; screenshot not saved");
+    addMessage("assistant", response.answer, `${selectedScreenshotRegion ? "Selected area" : "Visible viewport"} · Gemini vision; screenshot not saved`);
+    selectedScreenshotRegion = null;
+    ui.screenshotRegionStatus.textContent = "";
     conversationHistory.push({ role: "assistant", text: response.answer.slice(0, 2_000) });
     conversationHistory = conversationHistory.slice(-10);
     ui.assistantStatus.textContent = "";

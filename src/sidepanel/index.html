@@ -79,8 +79,9 @@
         <div class="screenshot-row">
           <label for="screenshot-question">Ask about the visible screen</label>
           <input id="screenshot-question" type="text" maxlength="2000" placeholder="What does this chart show?" />
-          <button id="screenshot-ask" class="secondary-button" type="button">Capture screen and ask Gemini</button>
-          <p class="screenshot-note">Only the visible viewport is sent to Gemini for this question. The screenshot is not saved.</p>
+          <div class="screenshot-controls"><button id="screenshot-select-area" class="area-select-button" type="button" aria-label="Select a screenshot area" title="Select a screenshot area">+</button><button id="screenshot-ask" class="secondary-button" type="button">Capture screen and ask Gemini</button></div>
+          <p id="screenshot-region-status" class="screenshot-note" role="status" aria-live="polite"></p>
+          <p class="screenshot-note">Use + to drag-select an area, or leave it unselected for the full visible viewport. The screenshot is sent only for this question and is not saved.</p>
         </div>
         <div class="composer">
           <textarea id="prompt-input" rows="2" placeholder="Ask a question about this page"></textarea>

@@ -162,6 +162,62 @@ function executeApprovedAction(payload) {
   return { ok: true, label, actionType: payload.type };
 }
 
+function selectScreenshotRegion() {
+  return new Promise((resolve) => {
+    const host = document.createElement("div");
+    host.setAttribute("aria-label", "Select screenshot area");
+    host.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483647;";
+    const shadow = host.attachShadow({ mode: "closed" });
+    const overlay = document.createElement("div");
+    overlay.style.cssText = "position:absolute;inset:0;background:rgba(10,18,28,.28);cursor:crosshair;touch-action:none;font:14px system-ui;color:#fff;";
+    const help = document.createElement("div");
+    help.textContent = "Drag to select an area · Esc to cancel";
+    help.style.cssText = "position:absolute;left:50%;top:16px;transform:translateX(-50%);padding:10px 14px;border-radius:10px;background:#172033;box-shadow:0 2px 12px #0005;pointer-events:none;white-space:nowrap;";
+    const box = document.createElement("div");
+    box.style.cssText = "position:absolute;display:none;border:2px solid #39a5ff;background:#39a5ff22;box-sizing:border-box;pointer-events:none;";
+    const cancel = document.createElement("button");
+    cancel.type = "button"; cancel.textContent = "Cancel";
+    cancel.style.cssText = "position:absolute;right:16px;top:16px;padding:9px 13px;border:0;border-radius:8px;background:#fff;color:#18202d;cursor:pointer;";
+    overlay.append(help, box, cancel); shadow.append(overlay); document.documentElement.append(host);
+    let start = null;
+    let finished = false;
+    const cleanup = (result) => {
+      if (finished) return;
+      finished = true;
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("keydown", keydown, true);
+      host.remove(); resolve(result);
+    };
+    const move = (event) => {
+      if (!start) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      const x = Math.max(0, Math.min(start.x, event.clientX));
+      const y = Math.max(0, Math.min(start.y, event.clientY));
+      box.style.display = "block"; box.style.left = `${x}px`; box.style.top = `${y}px`;
+      box.style.width = `${Math.abs(event.clientX - start.x)}px`; box.style.height = `${Math.abs(event.clientY - start.y)}px`;
+    };
+    const up = (event) => {
+      if (!start) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      const x = Math.max(0, Math.min(start.x, event.clientX));
+      const y = Math.max(0, Math.min(start.y, event.clientY));
+      const width = Math.abs(event.clientX - start.x);
+      const height = Math.abs(event.clientY - start.y);
+      if (width < 12 || height < 12) { cleanup({ ok: false, cancelled: true, error: "Select a larger screenshot area." }); return; }
+      cleanup({ ok: true, region: { x, y, width, height, viewportWidth: document.documentElement.clientWidth, viewportHeight: document.documentElement.clientHeight, url: location.href } });
+    };
+    const keydown = (event) => { if (event.key === "Escape") cleanup({ ok: false, cancelled: true, error: "Screenshot area selection was cancelled." }); };
+    overlay.addEventListener("pointerdown", (event) => {
+      if (event.target === cancel) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      start = { x: event.clientX, y: event.clientY };
+    }, true);
+    cancel.addEventListener("click", () => cleanup({ ok: false, cancelled: true, error: "Screenshot area selection was cancelled." }));
+    window.addEventListener("pointermove", move, true); window.addEventListener("pointerup", up, true); window.addEventListener("keydown", keydown, true);
+  });
+}
+
 if (!globalThis.__sahayakContentScriptInstalled) {
   globalThis.__sahayakContentScriptInstalled = true;
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -179,6 +235,14 @@ if (!globalThis.__sahayakContentScriptInstalled) {
       } catch (error) {
         sendResponse({ ok: false, error: error?.message || "The approved action could not be performed." });
       }
+      return false;
+    }
+    if (isMessage(message, MessageType.SCREENSHOT_SELECT_REGION)) {
+      selectScreenshotRegion().then(sendResponse).catch(() => sendResponse({ ok: false, error: "Screenshot area selection failed." }));
+      return true;
+    }
+    if (isMessage(message, MessageType.SCREENSHOT_VIEWPORT)) {
+      sendResponse({ ok: true, url: location.href, viewportWidth: document.documentElement.clientWidth, viewportHeight: document.documentElement.clientHeight });
       return false;
     }
     if (!isMessage(message, MessageType.PAGE_EXTRACT)) return false;

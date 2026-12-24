@@ -32,6 +32,12 @@ test("service worker validates requests and binds extraction to the requested pa
           actionsExecuted += 1;
           return { ok: true, result: { ok: true, label: "Name", actionType: message.payload.type } };
         }
+        if (message.type === MessageType.SCREENSHOT_SELECT_REGION) {
+          return { ok: true, region: { x: 10, y: 20, width: 40, height: 30, viewportWidth: 400, viewportHeight: 300, url: activeTab.url } };
+        }
+        if (message.type === MessageType.SCREENSHOT_VIEWPORT) {
+          return { ok: true, viewportWidth: 400, viewportHeight: 300, url: activeTab.url };
+        }
         assert.equal(message.type, MessageType.PAGE_EXTRACT);
         return { ok: true, context: { title: "Example", url: activeTab.url, text: "Article text" } };
       },
@@ -73,6 +79,16 @@ test("service worker validates requests and binds extraction to the requested pa
     assert.equal(response.ok, false);
     assert.match(response.error, /regular website/i);
     assert.equal(injected, 1);
+  });
+
+  await t.test("refreshes page context after navigating away from a restricted page", async () => {
+    activeTab = { ...activeTab, url: "chrome://settings" };
+    const restricted = await invoke(makeMessage(MessageType.GET_PAGE_CONTEXT, { tabId: 7 }));
+    assert.equal(restricted.ok, false);
+    activeTab = { ...activeTab, url: "https://example.com/after-settings" };
+    const refreshed = await invoke(makeMessage(MessageType.GET_PAGE_CONTEXT, { tabId: 7 }));
+    assert.equal(refreshed.ok, true, refreshed.error);
+    assert.equal(refreshed.context.url, "https://example.com/after-settings");
   });
 
   await t.test("rejects messages from another extension", async () => {
@@ -138,6 +154,40 @@ test("service worker validates requests and binds extraction to the requested pa
       assert.doesNotMatch(JSON.stringify(requestBody), /Article text/);
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  await t.test("captures and crops only a user-selected screenshot area", async () => {
+    activeTab = { id: 7, windowId: 1, url: "https://example.com/article" };
+    const selection = await invoke(makeMessage(MessageType.SCREENSHOT_SELECT_REGION, { tabId: 7 }));
+    assert.equal(selection.ok, true, selection.error);
+    const originalFetch = globalThis.fetch;
+    const originalCanvas = globalThis.OffscreenCanvas;
+    const originalBitmap = globalThis.createImageBitmap;
+    let cropArgs;
+    globalThis.createImageBitmap = async () => ({ width: 800, height: 600, close() {} });
+    globalThis.OffscreenCanvas = class {
+      constructor(width, height) { this.width = width; this.height = height; }
+      getContext() { return { drawImage(...args) { cropArgs = args; } }; }
+      async convertToBlob() { return new Blob([new Uint8Array([65, 66, 67])], { type: "image/jpeg" }); }
+    };
+    let requestBody;
+    globalThis.fetch = async (url, options) => {
+      if (String(url).startsWith("data:")) return originalFetch(url);
+      requestBody = JSON.parse(options.body);
+      return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: "Selected area answer." }] } }] }) };
+    };
+    try {
+      const response = await invoke(makeMessage(MessageType.SCREENSHOT_QUESTION, {
+        question: "Read this part", tabId: 7, region: { ...selection.region }
+      }));
+      assert.equal(response.ok, true, response.error);
+      assert.deepEqual(cropArgs.slice(1, 5), [20, 40, 80, 60]);
+      assert.equal(requestBody.contents[0].parts[1].inlineData.data, "QUJD");
+    } finally {
+      globalThis.fetch = originalFetch;
+      globalThis.OffscreenCanvas = originalCanvas;
+      globalThis.createImageBitmap = originalBitmap;
     }
   });
 

@@ -67,10 +67,44 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   }
 });
 
-async function getActiveTab() {
+async function getActiveTab(expectedTabId = null) {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   if (!tab?.id) throw new Error("No active browser tab is available.");
+  if (Number.isInteger(expectedTabId) && tab.id !== expectedTabId) throw new Error("The active tab changed. Refresh the page context and try again.");
   return tab;
+}
+
+async function cropVisibleScreenshot(imageDataUrl, region) {
+  if (!region || ![region.x, region.y, region.width, region.height, region.viewportWidth, region.viewportHeight].every(Number.isFinite) ||
+      region.width < 12 || region.height < 12 || region.viewportWidth <= 0 || region.viewportHeight <= 0) {
+    throw new Error("The selected screenshot area is invalid. Select it again.");
+  }
+  if (typeof OffscreenCanvas !== "function" || typeof createImageBitmap !== "function") {
+    throw new Error("Area screenshots are unavailable in this Chrome version. Use a full-screen question instead.");
+  }
+  const source = await createImageBitmap(await (await fetch(imageDataUrl)).blob());
+  try {
+    const scaleX = source.width / region.viewportWidth;
+    const scaleY = source.height / region.viewportHeight;
+    const sx = Math.max(0, Math.floor(region.x * scaleX));
+    const sy = Math.max(0, Math.floor(region.y * scaleY));
+    const sw = Math.min(source.width - sx, Math.ceil(region.width * scaleX));
+    const sh = Math.min(source.height - sy, Math.ceil(region.height * scaleY));
+    if (sw <= 0 || sh <= 0) throw new Error("The selected screenshot area is outside the visible page.");
+    const canvas = new OffscreenCanvas(sw, sh);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("The selected screenshot area could not be prepared.");
+    context.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
+    const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.86 });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
+    }
+    return `data:image/jpeg;base64,${btoa(binary)}`;
+  } finally {
+    source.close();
+  }
 }
 
 async function readPage(tab) {
@@ -134,7 +168,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === MessageType.GET_PAGE_CONTEXT) {
     (async () => {
       try {
-        const tab = await getActiveTab();
+        const requestedTabId = Number.isInteger(message.payload?.tabId) ? message.payload.tabId : null;
+        const tab = await getActiveTab(requestedTabId);
         const context = await readPage(tab);
         sendResponse({ ok: true, tabId: tab.id, context });
       } catch (error) {
@@ -307,7 +342,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       try {
         const question = typeof message.payload?.question === "string" ? message.payload.question.trim().slice(0, 2_000) : "";
         if (!question) throw new Error("Ask a question about the visible screen.");
-        const tab = await getActiveTab();
+        const requestedTabId = Number.isInteger(message.payload?.tabId) ? message.payload.tabId : null;
+        const tab = await getActiveTab(requestedTabId);
         if (tab.windowId == null || !isSupportedPageUrl(tab.url)) {
           throw new Error("Screenshot questions are unavailable on this page.");
         }
@@ -315,9 +351,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         await readPage(tab);
         const beforeCapture = await getActiveTab();
         if (beforeCapture.id !== tab.id || beforeCapture.url !== tab.url) throw new Error("The active page changed before capture. Try again.");
-        const screenshot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 78 });
+        const region = message.payload?.region || null;
+        if (region) {
+          if (region.url !== tab.url) throw new Error("The page changed after you selected the screenshot area. Select an area again.");
+          const viewport = await chrome.tabs.sendMessage(tab.id, makeMessage(MessageType.SCREENSHOT_VIEWPORT));
+          if (!viewport?.ok || viewport.url !== tab.url || viewport.viewportWidth !== region.viewportWidth || viewport.viewportHeight !== region.viewportHeight) {
+            throw new Error("The page size changed after selection. Select the screenshot area again.");
+          }
+        }
+        let screenshot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 78 });
         const afterCapture = await getActiveTab();
         if (afterCapture.id !== tab.id || afterCapture.url !== tab.url) throw new Error("The active page changed during capture. The screenshot was discarded.");
+        if (region) screenshot = await cropVisibleScreenshot(screenshot, region);
         const { preferences = DEFAULTS, providerSettings = DEFAULT_PROVIDER_SETTINGS } =
           await chrome.storage.local.get(["preferences", "providerSettings"]);
         const settings = normalizeProviderSettings(providerSettings);
@@ -331,6 +376,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: true, answer, provider: "gemini-vision" });
       } catch (error) {
         sendResponse({ ok: false, error: error?.message || "The screenshot could not be analyzed." });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === MessageType.SCREENSHOT_SELECT_REGION) {
+    (async () => {
+      try {
+        const requestedTabId = Number.isInteger(message.payload?.tabId) ? message.payload.tabId : null;
+        const tab = await getActiveTab(requestedTabId);
+        if (!isSupportedPageUrl(tab.url)) throw new Error("Area selection is unavailable on this page.");
+        await readPage(tab);
+        const response = await chrome.tabs.sendMessage(tab.id, makeMessage(MessageType.SCREENSHOT_SELECT_REGION));
+        const currentTab = await getActiveTab();
+        if (currentTab.id !== tab.id || currentTab.url !== tab.url) throw new Error("The page changed during area selection. Try again.");
+        if (!response?.ok || response.region?.url !== tab.url) throw new Error(response?.error || "No screenshot area was selected.");
+        sendResponse({ ok: true, tabId: tab.id, url: tab.url, region: response.region });
+      } catch (error) {
+        sendResponse({ ok: false, error: error?.message || "Screenshot area selection failed." });
       }
     })();
     return true;
