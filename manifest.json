@@ -4,8 +4,10 @@
   "version": "0.1.0",
   "description": "Understand the current page from a Chrome side panel.",
   "minimum_chrome_version": "116",
-  "permissions": ["activeTab", "scripting", "storage", "contextMenus", "sidePanel"],
+  "permissions": ["activeTab", "scripting", "storage", "contextMenus", "sidePanel", "permissions"],
   "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*",
     "https://generativelanguage.googleapis.com/*",
     "https://api.groq.com/*"
   ],

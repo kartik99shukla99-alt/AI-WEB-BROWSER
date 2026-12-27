@@ -13,10 +13,11 @@ const DEFAULT_SETTINGS = {
 const ui = {
   refresh: $("refresh-button"), title: $("page-title"), url: $("page-url"), status: $("status-message"),
   dot: $("page-status-dot"), meta: $("context-meta"), language: $("language-select"),
-  selectionCard: $("selection-card"), selection: $("selection-text"), clearSelection: $("clear-selection"),
+  selectionCard: $("selection-card"), selection: $("selection-text"), clearSelection: $("clear-selection"), attachPageSelection: $("attach-page-selection"),
   aiReadiness: $("ai-readiness"), modeTabs: document.querySelector(".mode-tabs"),
   nav: $("sahayak-nav"), navToggle: $("navigation-toggle"), navBackdrop: $("nav-backdrop"),
-  attachedSelection: $("attached-selection"), attachSelection: $("attach-selection"), removeAttachment: $("remove-attachment"),
+  attachedSelection: $("attached-selection"), attachmentLabel: $("attachment-label"), attachSelection: $("attach-selection"),
+  fileUpload: $("file-upload"), removeAttachment: $("remove-attachment"),
   details: $("context-details"), preview: $("page-text-preview"), conversation: $("conversation"),
   prompt: $("prompt-input"), send: $("send-button"), summarize: $("quick-summarize"),
   screenshotQuestion: $("screenshot-question"), screenshotAsk: $("screenshot-ask"), screenshotSelectArea: $("screenshot-select-area"),
@@ -51,6 +52,7 @@ let currentSkillId = "";
 let currentTabId = null;
 let selectedScreenshotRegion = null;
 let attachedText = "";
+let attachedFileName = "";
 let activeView = "chat";
 
 const profileInputMap = {
@@ -90,12 +92,28 @@ function showSelection(text) {
   ui.selectionCard.hidden = !selectedText;
 }
 
-function showAttachment(text) {
+function showAttachment(text, label = "Attached selected text") {
   attachedText = String(text || "").slice(0, 12_000);
+  attachedFileName = attachedText && label !== "Attached selected text" ? label : "";
+  ui.attachmentLabel.textContent = attachedText ? label : "";
   ui.attachedSelection.hidden = !attachedText;
 }
 
-async function loadPage() {
+async function requestCurrentSiteAccess(tab) {
+  let sitePattern;
+  try {
+    const url = new URL(tab?.url || "");
+    if (!["http:", "https:"].includes(url.protocol)) return false;
+    sitePattern = `${url.origin}/*`;
+  } catch {
+    return false;
+  }
+  const permission = { origins: [sitePattern] };
+  if (await chrome.permissions.contains(permission)) return true;
+  return chrome.permissions.request(permission);
+}
+
+async function loadPage({ requestAccess = false } = {}) {
   ui.refresh.disabled = true;
   ui.meta.hidden = true;
   ui.details.hidden = true;
@@ -113,6 +131,9 @@ async function loadPage() {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     if (!tab?.id) throw new Error("No active browser tab is available.");
     currentTabId = tab.id;
+    if (requestAccess && !(await requestCurrentSiteAccess(tab))) {
+      throw new Error("Sahayak needs permission for this site. Allow access in Chrome, then refresh page context.");
+    }
     const result = await callWorker("GET_PAGE_CONTEXT", { tabId: tab.id });
     if (!result?.ok) throw new Error(result?.error || "Could not read the page.");
     if (result.tabId !== tab.id) throw new Error("The active tab changed. Refresh page context again.");
@@ -463,7 +484,7 @@ async function stopActionTask() {
   }
 }
 
-ui.refresh.addEventListener("click", loadPage);
+ui.refresh.addEventListener("click", () => loadPage({ requestAccess: true }));
 ui.navToggle.addEventListener("click", toggleNavigation);
 ui.navBackdrop.addEventListener("click", closeNavigation);
 document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeNavigation(); });
@@ -481,14 +502,39 @@ document.querySelectorAll(".nav-item").forEach((item) => {
 });
 ui.clearSelection.addEventListener("click", () => showSelection(""));
 ui.attachSelection.addEventListener("click", () => {
-  if (!selectedText) {
-    ui.assistantStatus.className = "phase-note error";
-    ui.assistantStatus.textContent = "Select page text and use the Sahayak context menu, then attach it here.";
-    return;
-  }
+  ui.fileUpload.click();
+});
+ui.attachPageSelection.addEventListener("click", () => {
+  if (!selectedText) return;
   showAttachment(selectedText);
   ui.assistantStatus.className = "phase-note";
-  ui.assistantStatus.textContent = "Selected text attached to your next page question.";
+  ui.assistantStatus.textContent = "Selected page text attached to your next question.";
+});
+ui.fileUpload.addEventListener("change", async () => {
+  const file = ui.fileUpload.files?.[0];
+  ui.fileUpload.value = "";
+  if (!file) return;
+  const supported = /\.(txt|md|csv|json|html?|xml|log)$/i.test(file.name);
+  if (!supported) {
+    ui.assistantStatus.className = "phase-note error";
+    ui.assistantStatus.textContent = "Choose a TXT, MD, CSV, JSON, HTML, XML, or LOG file.";
+    return;
+  }
+  if (file.size > 1_000_000) {
+    ui.assistantStatus.className = "phase-note error";
+    ui.assistantStatus.textContent = "This file is over 1 MB. Choose a smaller text file.";
+    return;
+  }
+  try {
+    const text = await file.text();
+    if (!text.trim()) throw new Error("The selected file is empty or has no readable text.");
+    showAttachment(text, `Attached file: ${file.name}`);
+    ui.assistantStatus.className = "phase-note";
+    ui.assistantStatus.textContent = `Attached ${file.name}. Up to 12,000 characters will be included with your next question.`;
+  } catch (error) {
+    ui.assistantStatus.className = "phase-note error";
+    ui.assistantStatus.textContent = error.message || "Could not read this file.";
+  }
 });
 ui.removeAttachment.addEventListener("click", () => showAttachment(""));
 $("quick-explain").addEventListener("click", () => runTask("explain", { selectedText, label: "Explain selected text" }));
@@ -605,8 +651,9 @@ ui.send.addEventListener("click", () => {
   if (!text) return;
   ui.prompt.value = "";
   const attachment = attachedText;
+  const attachmentName = attachedFileName;
   showAttachment("");
-  runTask("ask", { userText: text, selectedText: attachment });
+  runTask("ask", { userText: attachmentName ? `${text}\n\nUse the attached file (${attachmentName}) as reference.` : text, selectedText: attachment });
 });
 ui.prompt.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {

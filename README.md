@@ -15,7 +15,7 @@ The side panel has a dark-purple navigation drawer that opens over the lavender 
 - Save optional profile fields and declarative skills locally in the current Chrome profile.
 - Review a local history of proposed and performed actions.
 
-The paperclip in Chat attaches selected page text to the next question. The screenshot **+** button lets you drag-select an area before asking a screenshot question.
+The paperclip in Chat opens a file picker for TXT, MD, CSV, JSON, HTML, XML, and LOG files (up to 1 MB); up to 12,000 characters are included with the next question. To attach selected page text, use **Attach to chat** in the selected-text card. Attachments are sent to the selected AI provider only when you send the question. The screenshot **+** button lets you drag-select an area before asking a screenshot question.
 
 ## Install and run locally
 
@@ -35,6 +35,8 @@ The paperclip in Chat attaches selected page text to the next question. The scre
 4. In desktop Chrome, open `chrome://extensions` and enable **Developer mode**.
 5. Choose **Load unpacked** and select the project directory.
 6. Open a regular website and click the Sahayak toolbar icon.
+
+When you navigate to a different website while the side panel is open, Chrome may revoke temporary page access. Click **Refresh page context** in Sahayak and allow access to that site in Chrome when prompted. Sahayak requests access only for the current site; it does not request access to every website at install time.
 
 The content script is injected when Sahayak requests page context. Chrome internal pages and the Chrome Web Store are restricted and cannot be read. To use selected-text actions, select text on a page, right-click, and choose **Ask Sahayak about selection**.
 
