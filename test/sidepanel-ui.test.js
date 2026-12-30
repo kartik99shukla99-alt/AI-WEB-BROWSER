@@ -38,11 +38,15 @@ test("page access errors expose an explicit Chrome permission request button", (
   assert.match(app, /error\?\.code === "site_access_required"/);
 });
 
-test("cloud and chat scripts load before app initialization", () => {
+test("side-panel feature modules load before initialization", () => {
   const configIndex = html.indexOf("cloud-config.js");
   const cloudIndex = html.indexOf("cloud-sync.js");
   const appIndex = html.indexOf("app.js");
+  const modulePaths = ["app/profile.js", "app/actions.js", "app/panel.js", "app/account.js", "app/init.js"];
+  const moduleIndexes = modulePaths.map((path) => html.indexOf(path));
   assert.ok(configIndex >= 0 && configIndex < cloudIndex && cloudIndex < appIndex);
+  assert.ok(moduleIndexes.every((index, i) => index > appIndex && (i === 0 || index > moduleIndexes[i - 1])));
+  for (const path of modulePaths) assert.match(html, new RegExp(`<script src="${path.replaceAll("/", "\\/")}"></script>`));
 });
 
 test("manifest key matches the documented stable Google OAuth extension ID", () => {

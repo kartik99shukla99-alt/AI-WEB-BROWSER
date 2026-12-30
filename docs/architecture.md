@@ -38,6 +38,8 @@ flowchart LR
 | Local storage repository | Stores preferences, profile, saved skills, bounded conversation context, and action log using versioned records in `chrome.storage.local`. |
 | Voice input | Uses Chrome speech recognition after the user grants microphone access. The transcript is an editable chat draft and can be handed to the existing action planner; it cannot approve or execute an action. |
 
+The side-panel entry point is `src/sidepanel/index.html`. It loads shared state and page-context logic from `app.js`, then loads the ordered feature scripts in `src/sidepanel/app/` for profile/skills, browser actions, panel events, account sync, and initialization. The feature files share the small side-panel state declared by `app.js`; `app/init.js` runs last so all feature event handlers are registered before the initial page load.
+
 ## 3. Runtime flows
 
 ### Page question, summary, and quick actions

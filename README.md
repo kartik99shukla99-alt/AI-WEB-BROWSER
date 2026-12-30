@@ -6,6 +6,14 @@ Sahayak is a Chrome Manifest V3 side-panel assistant. It reads supported pages w
 
 The side panel has a dark-purple navigation drawer that opens over the lavender workspace. When closed, it leaves the full workspace width available, including in narrow Chrome side panels. The drawer links to Chat, Browser Actions, Summarize, Profile, Skills, and Settings.
 
+## Project structure
+
+- `src/background/` coordinates browser requests, safety checks, and AI providers.
+- `src/content/` reads visible page context and safely maps or acts on page controls.
+- `src/shared/` contains message, page-guard, and personalization rules used across the extension.
+- `src/sidepanel/app.js` holds shared UI state and page context. `src/sidepanel/app/` separates profile, browser actions, panel events, account sync, and startup.
+- `practice/`, `test/`, `docs/`, and `scripts/` contain the local safety fixture, automated checks, project docs, and build/release helpers.
+
 ## Features
 
 - Summarize a supported page and ask follow-up questions grounded in its content.
