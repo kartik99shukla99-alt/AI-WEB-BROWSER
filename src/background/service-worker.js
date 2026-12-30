@@ -1,5 +1,5 @@
 import { isMessage, makeMessage, MessageType } from "../shared/messages.js";
-import { isSupportedPageUrl } from "../shared/page-guards.js";
+import { classifyAgentUrl, classifyPageUrl, isSensitivePageUrl, isSupportedPageUrl, normalizeAgentAllowlist, normalizeAgentOrigin } from "../shared/page-guards.js";
 import { callGeminiImage, DEFAULT_PROVIDER_SETTINGS, normalizeProviderSettings, runActionProposal, runAssistantTask } from "./providers.js";
 import { normalizeProfile, normalizeSkills } from "../shared/personalization.js";
 
@@ -12,6 +12,22 @@ const CANCELLED_ACTION_TASKS_KEY = "cancelledActionTasks";
 const ACTION_LOG_KEY = "actionLog";
 const PROFILE_KEY = "userProfile";
 const SKILLS_KEY = "savedSkills";
+const AGENT_ALLOWLIST_KEY = "agentAllowlist";
+const AGENT_RESTRICT_KEY = "agentRestrictToAllowlist";
+
+function safetyError(classification) {
+  const error = new Error(classification.reason || "This page is blocked by Sahayak's safety policy.");
+  error.code = classification.code || "safety_blocked";
+  return error;
+}
+
+async function requireAgentOrigin(tab) {
+  const { [AGENT_ALLOWLIST_KEY]: stored = [], [AGENT_RESTRICT_KEY]: restrictToAllowlist = false } =
+    await chrome.storage.local.get([AGENT_ALLOWLIST_KEY, AGENT_RESTRICT_KEY]);
+  const classification = classifyAgentUrl(tab?.url, normalizeAgentAllowlist(stored), Boolean(restrictToAllowlist));
+  if (!classification.allowed) throw safetyError(classification);
+  return classification;
+}
 
 chrome.runtime.onInstalled.addListener(async () => {
   const stored = await chrome.storage.local.get(["preferences", "schemaVersion"]);
@@ -38,6 +54,7 @@ chrome.action.onClicked.addListener(async (tab) => {
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== "sahayak-selection" || tab?.id == null || tab.windowId == null) return;
+  if (!classifyPageUrl(tab.url).allowed) return;
   const panelOpen = chrome.sidePanel.open({ windowId: tab.windowId });
   try {
     const all = await chrome.storage.session.get(PENDING_SELECTION_KEY);
@@ -108,13 +125,14 @@ async function cropVisibleScreenshot(imageDataUrl, region) {
 }
 
 async function readPage(tab) {
-  if (!isSupportedPageUrl(tab.url)) {
-    throw new Error("Chrome does not allow Sahayak to read this page. Try a regular website.");
-  }
+  const classification = classifyPageUrl(tab?.url);
+  if (!classification.allowed) throw safetyError(classification);
   try {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["dist/content.js"] });
   } catch {
-    throw new Error("Sahayak could not access this page. Reload it and try again.");
+    const error = new Error("Sahayak needs permission to read this site. Choose Allow site access to let Chrome ask you.");
+    error.code = "site_access_required";
+    throw error;
   }
   const currentTab = await chrome.tabs.get(tab.id);
   if (!isSupportedPageUrl(currentTab.url) || currentTab.url !== tab.url) {
@@ -134,6 +152,14 @@ async function getInteractiveMap(tab) {
   if (!response?.ok || !response.map) throw new Error(response?.error || "Interactive controls could not be mapped.");
   if (response.map.url !== tab.url) throw new Error("The page changed while controls were mapped. Try again.");
   return response.map;
+}
+
+async function sendActionOverlayMessage(tabId, type, payload = {}) {
+  const tab = await getActiveTab(tabId);
+  await readPage(tab);
+  const response = await chrome.tabs.sendMessage(tab.id, makeMessage(type, payload));
+  if (!response?.ok) throw new Error(response?.error || "The page controls changed. Scan the page again.");
+  return { tabId: tab.id, url: tab.url, ...response };
 }
 
 async function recordAction(status, type = "", target = "", createdAt = Date.now()) {
@@ -173,7 +199,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const context = await readPage(tab);
         sendResponse({ ok: true, tabId: tab.id, context });
       } catch (error) {
-        sendResponse({ ok: false, error: error?.message || "Could not read the current page." });
+        sendResponse({ ok: false, code: error?.code || "request_failed", error: error?.message || "Could not read the current page." });
       }
     })();
     return true;
@@ -239,6 +265,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: true, settings });
       } catch (error) {
         sendResponse({ ok: false, error: error?.message || "Provider settings could not be saved." });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === MessageType.GET_AGENT_ALLOWLIST) {
+    (async () => {
+      try {
+        const { [AGENT_ALLOWLIST_KEY]: stored = [], [AGENT_RESTRICT_KEY]: restrictToAllowlist = false } =
+          await chrome.storage.local.get([AGENT_ALLOWLIST_KEY, AGENT_RESTRICT_KEY]);
+        const origins = normalizeAgentAllowlist(stored);
+        sendResponse({ ok: true, origins, restrictToAllowlist: Boolean(restrictToAllowlist), sensitiveOrigins: origins.filter((origin) => isSensitivePageUrl(origin)) });
+      } catch (error) {
+        sendResponse({ ok: false, error: error?.message || "Agent allowlist could not be loaded." });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === MessageType.SAVE_AGENT_ALLOWLIST) {
+    (async () => {
+      try {
+        const origins = message.payload?.origins;
+        if (!Array.isArray(origins) || origins.length > 40) throw new Error("The agent allowlist must contain at most 40 origins.");
+        const normalized = [...new Set(origins.map((origin) => normalizeAgentOrigin(origin)))];
+        const restrictToAllowlist = typeof message.payload?.restrictToAllowlist === "boolean" ? message.payload.restrictToAllowlist : false;
+        await chrome.storage.local.set({ [AGENT_ALLOWLIST_KEY]: normalized, [AGENT_RESTRICT_KEY]: restrictToAllowlist, schemaVersion: 1 });
+        sendResponse({ ok: true, origins: normalized, restrictToAllowlist, sensitiveOrigins: normalized.filter((origin) => isSensitivePageUrl(origin)) });
+      } catch (error) {
+        sendResponse({ ok: false, error: error?.message || "Agent allowlist could not be saved." });
       }
     })();
     return true;
@@ -331,7 +387,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
         sendResponse({ ok: true, answer: result.answer, provider: result.provider, fallbackUsed: result.fallbackUsed });
       } catch (error) {
-        sendResponse({ ok: false, error: error?.message || "Sahayak could not complete this request." });
+        sendResponse({ ok: false, code: error?.code || "request_failed", error: error?.message || "Sahayak could not complete this request." });
       }
     })();
     return true;
@@ -375,7 +431,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
         sendResponse({ ok: true, answer, provider: "gemini-vision" });
       } catch (error) {
-        sendResponse({ ok: false, error: error?.message || "The screenshot could not be analyzed." });
+        sendResponse({ ok: false, code: error?.code || "request_failed", error: error?.message || "The screenshot could not be analyzed." });
       }
     })();
     return true;
@@ -400,12 +456,61 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === MessageType.CHECK_AGENT_ACCESS) {
+    (async () => {
+      try {
+        const requestedTabId = Number.isInteger(message.payload?.tabId) ? message.payload.tabId : null;
+        const tab = await getActiveTab(requestedTabId);
+        const classification = await requireAgentOrigin(tab);
+        sendResponse({ ok: true, origin: classification.origin });
+      } catch (error) {
+        sendResponse({ ok: false, code: error?.code || "request_failed", error: error?.message || "Browser actions are unavailable on this page." });
+      }
+    })();
+    return true;
+  }
+
+  if ([MessageType.ACTION_SCAN, MessageType.ACTION_CLEAR_BADGES, MessageType.ACTION_FOCUS].includes(message.type)) {
+    (async () => {
+      try {
+        const tabId = Number.isInteger(message.payload?.tabId) ? message.payload.tabId : null;
+        const tab = await getActiveTab(tabId);
+        if (message.type !== MessageType.ACTION_CLEAR_BADGES) await requireAgentOrigin(tab);
+        if (message.type === MessageType.ACTION_SCAN) {
+          const map = await getInteractiveMap(tab);
+          const currentTab = await getActiveTab(tab.id);
+          if (currentTab.url !== tab.url || map.url !== tab.url) throw new Error("The page changed during the scan. Scan it again.");
+          sendResponse({ ok: true, tabId: tab.id, url: tab.url, map });
+          return;
+        }
+        const payload = message.type === MessageType.ACTION_FOCUS
+          ? { targetId: String(message.payload?.targetId || ""), snapshotId: String(message.payload?.snapshotId || "") }
+          : {};
+        const response = message.type === MessageType.ACTION_CLEAR_BADGES
+          ? await chrome.tabs.sendMessage(tab.id, makeMessage(message.type))
+          : await sendActionOverlayMessage(tab.id, message.type, payload);
+        if (!response?.ok) throw new Error(response?.error || "The page controls changed. Scan the page again.");
+        const currentTab = await getActiveTab(tab.id);
+        if (currentTab.url !== tab.url) throw new Error("The page changed during this request. Scan it again.");
+        sendResponse({ ok: true, tabId: tab.id, url: tab.url, result: response.result });
+      } catch (error) {
+        sendResponse({ ok: false, code: error?.code || "request_failed", error: error?.message || "Could not update the page scan." });
+      }
+    })();
+    return true;
+  }
+
   if (message.type === MessageType.ACTION_PROPOSE) {
     (async () => {
       try {
         const taskId = typeof message.payload?.taskId === "string" ? message.payload.taskId.slice(0, 100) : "";
         const taskText = typeof message.payload?.taskText === "string" ? message.payload.taskText.trim().slice(0, 2_000) : "";
         const skillId = typeof message.payload?.skillId === "string" ? message.payload.skillId.slice(0, 64) : "";
+        if (message.payload?.targetRefs !== undefined && !Array.isArray(message.payload.targetRefs)) throw new Error("Selected controls are invalid. Scan the page and select them again.");
+        const requestedTargetRefs = Array.isArray(message.payload?.targetRefs)
+          ? message.payload.targetRefs.slice(0, 60).filter((item) => item && typeof item.id === "string" && typeof item.label === "string")
+            .map((item) => ({ id: item.id.slice(0, 16), label: item.label.slice(0, 180), role: String(item.role || "").slice(0, 40), type: String(item.type || "").slice(0, 30) }))
+          : [];
         if (!taskId || !taskText) throw new Error("Describe what you want to do on this page.");
         const cancelled = await getSessionMap(CANCELLED_ACTION_TASKS_KEY);
         if (cancelled[taskId] && Date.now() - cancelled[taskId] < 10 * 60_000) {
@@ -413,6 +518,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return;
         }
         const tab = await getActiveTab();
+        await requireAgentOrigin(tab);
         const pageContext = await readPage(tab);
         const actionMap = await getInteractiveMap(tab);
         const { preferences = DEFAULTS, providerSettings = DEFAULT_PROVIDER_SETTINGS } =
@@ -429,11 +535,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             return field.enabled && field.value ? [{ targetLabel: mapping.targetLabel, value: field.value, profileField: mapping.profileField }] : [];
           }) };
         }
+        const selectedTargets = requestedTargetRefs.map((reference) => actionMap.elements.find((item) => item.id === reference.id && item.label === reference.label && item.role === reference.role && item.type === reference.type));
+        if (selectedTargets.some((item) => !item || !item.safeToInteract)) throw new Error("A selected control changed or is no longer safe. Scan again and choose controls.");
+        if (Array.isArray(message.payload?.targetRefs) && requestedTargetRefs.length === 0) {
+          await recordAction("task-done");
+          sendResponse({ ok: true, done: true, reason: "All selected controls have been handled.", map: actionMap });
+          return;
+        }
+        const proposalMap = selectedTargets.length ? { ...actionMap, elements: selectedTargets } : actionMap;
         const result = await runActionProposal(normalizeProviderSettings(providerSettings), {
           taskText,
           language: preferences.language === "hinglish" ? "hinglish" : "en",
           pageContext,
-          actionMap,
+          actionMap: proposalMap,
           skill
         });
         const latestCancelled = await getSessionMap(CANCELLED_ACTION_TASKS_KEY);
@@ -451,10 +565,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         for (const [id, proposal] of Object.entries(pending)) {
           if (!proposal || Date.now() - proposal.createdAt > 2 * 60_000) delete pending[id];
         }
+        const proposedTarget = actionMap.elements.find((item) => item.id === result.proposal.targetId);
         pending[proposalId] = {
           taskId, tabId: tab.id, url: tab.url, snapshotId: actionMap.snapshotId,
           action: result.proposal,
-          target: actionMap.elements.find((item) => item.id === result.proposal.targetId)?.label || "",
+          target: proposedTarget?.label || "",
+          requiresConfirmation: Boolean(proposedTarget?.requiresConfirmation),
+          confirmationKind: proposedTarget?.confirmationKind || "",
           createdAt: Date.now()
         };
         await chrome.storage.session.set({ [ACTION_PROPOSALS_KEY]: pending });
@@ -462,7 +579,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: true, done: false, proposalId, proposal: result.proposal, map: actionMap, provider: result.provider, fallbackUsed: result.fallbackUsed });
       } catch (error) {
         await recordAction("proposal-rejected");
-        sendResponse({ ok: false, error: error?.message || "A safe action could not be proposed." });
+        sendResponse({ ok: false, code: error?.code || "request_failed", error: error?.message || "A safe action could not be proposed." });
       }
     })();
     return true;
@@ -477,6 +594,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!proposal || Date.now() - proposal.createdAt > 2 * 60_000) throw new Error("This approval expired. Ask Sahayak to propose the action again.");
         const tab = await getActiveTab();
         if (tab.id !== proposal.tabId || tab.url !== proposal.url) throw new Error("The page changed. This approval was cancelled.");
+        await requireAgentOrigin(tab);
+        if (proposal.requiresConfirmation && message.payload?.confirmed !== true) {
+          proposal.confirmationRequestedAt = Date.now();
+          await chrome.storage.session.set({ [ACTION_PROPOSALS_KEY]: pending });
+          await recordAction("confirmation-requested", proposal.action.type, proposal.target);
+          sendResponse({ ok: true, requiresConfirmation: true, target: proposal.target });
+          return;
+        }
+        if (proposal.requiresConfirmation && (!Number.isFinite(proposal.confirmationRequestedAt) || Date.now() - proposal.confirmationRequestedAt > 60_000)) {
+          throw new Error("The extra confirmation expired. Review the action and approve it again.");
+        }
         delete pending[proposalId];
         await chrome.storage.session.set({ [ACTION_PROPOSALS_KEY]: pending });
         await recordAction("approved", proposal.action.type, proposal.target);

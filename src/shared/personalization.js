@@ -4,7 +4,7 @@ export const PROFILE_FIELDS = Object.freeze({
   phone: { label: "Phone", sensitivity: "contact", maxLength: 40 }
 });
 
-const ALLOWED_ACTIONS = new Set(["click", "fill", "select", "check"]);
+const ALLOWED_ACTIONS = new Set(["click", "fill", "select", "check", "uncheck"]);
 const ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
 export function normalizeProfile(input = {}) {

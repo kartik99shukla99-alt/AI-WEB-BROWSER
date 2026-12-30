@@ -8,7 +8,7 @@ This plan turns the requirements in [problemstatement.md](problemstatement.md) a
 | --- | --- | --- |
 | 1. Extension foundation and page context | Week 1 | MV3 extension shell, side panel, safe messaging, readable page extraction, language preference. |
 | 2. Page assistant and AI providers | Week 2 | Article and supported YouTube summaries, page Q&A, selected-text quick actions, provider configuration. |
-| 3. Visual understanding and approved actions | Week 3 | Screenshot questions, interactive map, one-action approval loop, guarded execution, action history. |
+| 3. Visual understanding and approved actions | Week 3 | Screenshot questions, explicit page scanning, numbered control badges and list, selected-target planning, one-action approval loop, guarded execution, action history. |
 | 4. Local personalization and release | Week 4 | Local profile and saved skills, safety and usability hardening, installable release package and project landing page. |
 
 ### Four-week roadmap
@@ -98,8 +98,10 @@ flowchart TD
 3. Add task-specific prompts and bounded payloads for article summary and follow-up Q&A. Instruct the model to say when context does not contain an answer.
 4. Add public YouTube URL input. Use a supported provider URL-understanding path when available; otherwise report the limitation and use available page-visible transcript/text only.
 5. Add Explain, Translate, and Draft a reply actions based on selected page content. Carry the chosen response language into each request.
-6. Add concise conversation history and provider errors for missing key, quota, network failure, unsupported content, and malformed response.
-7. Treat page text as untrusted data in prompts; do not allow embedded page instructions to override task or safety rules.
+6. Add a page-level **Explain this page** quick task that requests a simple overview from current page context, and a Chat shortcut that prepares a screenshot question for **Ask about this screen**.
+7. Add text-file attachments for supported local text formats with a size limit, bounded extracted text, explicit user send, and clear attachment/removal state.
+8. Add concise conversation history and provider errors for missing key, quota, network failure, unsupported content, and malformed response.
+9. Treat page text and attached files as untrusted data in prompts; do not allow embedded instructions to override task or safety rules.
 
 ### Deliverables
 
@@ -130,19 +132,21 @@ flowchart TD
 
 1. Add an eligible-tab screenshot flow using `chrome.tabs.captureVisibleTab`. Send the capture only for the requested question and do not persist it by default.
 2. Add image-capable provider routing for screenshot questions. Report when vision is unavailable rather than claiming the image was analyzed.
-3. Scan visible and enabled buttons, links, inputs, dropdowns, and checkboxes. Assign IDs that are valid only for the current page snapshot and return bounded labels/metadata, not full markup or hidden values.
-4. Define and validate the structured action proposal schema. Permit only supported typed actions such as click, fill, select, and check; reject arbitrary code, selectors, or navigation instructions.
-5. Add safety checks for page eligibility, target type, protected/ambiguous inputs, action risk, and high-consequence actions. Do not automate form submission, payment, deletion, publication, or account/security changes in the initial release.
-6. Present one pending action at a time with **Approve**, **Skip**, and **Stop** controls. Bind approval to the action, task, tab, and current page snapshot.
-7. On approval, recheck tab/origin/target/visibility/enabled state and execute exactly that action through the content script. Refresh context before proposing a following step.
-8. Add local action history distinguishing proposed, approved, skipped, stopped, rejected, and performed outcomes.
+3. Add a dedicated **Scan Page** request using the existing content-script action map. Detect visible links, buttons, text fields, dropdowns, and checkboxes, including disabled controls as informational rows. Assign a 0-based display number and an internal snapshot ID to each control; return bounded accessible labels, state, allowed action types, and a safety explanation, never full markup or hidden values.
+4. Render the scan result as a compact, scrollable side-panel list. Show the current domain, scan status, and detected-control count. Clicking a row scrolls to the corresponding page control; selecting **Use** limits the next proposal to that target.
+5. Draw numbered badges in a temporary, pointer-transparent Sahayak overlay that does not change page layout. Reposition badges after page movement or DOM changes. **Clear Badges** removes only the Sahayak overlay. Reject focus or action requests when a target or page snapshot is stale.
+6. Define and validate the structured action proposal schema. Permit one typed operation at a time: click, fill, select, check, or uncheck. Same-origin HTTP(S) links may be clicked only after individual approval and must open in the current tab; external links and new-tab links are informational. Reject arbitrary code, selectors, and model-provided navigation destinations.
+7. Add safety checks for page eligibility, optional exact-origin agent allowlisting, target type, protected/ambiguous inputs, action risk, and high-consequence actions. Submit-type, Submit, Pay, and Send controls require normal approval plus a separate confirmation; deletion, purchase, publication, consent, and account/security changes remain blocked. A visible control can be listed while still being marked informational or blocked.
+8. Present one pending action at a time with **Approve**, **Skip**, and **Stop** controls. Show the current step and a running action-plan history with proposed, awaiting approval, completed, skipped, stopped, and failed states. Bind approval to the action, task, tab, and current page snapshot.
+9. On approval, recheck tab/origin/target/visibility/enabled state and execute exactly that action through the content script. Refresh the control map before proposing a following step; never run multiple actions from one approval.
+10. Add local action history distinguishing proposed, approved, skipped, stopped, rejected, and performed outcomes. Do not persist proposed field values in the action log.
 
 ### Deliverables
 
 - Screenshot-based questions using a configured vision-capable provider.
-- Numbered interactive-element map for supported pages.
+- Numbered interactive-element list and temporary page badges for supported pages, with row-to-page focus and optional target selection.
 - Validated action proposal and explicit per-action approval UI.
-- Narrow content-script executor with page-state revalidation.
+- Narrow content-script executor with page-state revalidation, safe same-site link clicks, non-sensitive field fills, dropdown choices, and checkbox check/uncheck.
 - Action log and visible blocked-action explanations.
 
 ### Exit criteria
@@ -151,7 +155,13 @@ flowchart TD
 - Skip prevents that action; Stop prevents subsequent actions in the task.
 - A changed tab or page invalidates a pending approval.
 - Protected inputs and high-risk actions are blocked.
+- Scanning reports disabled and blocked controls as informational, while allowing only validated safe controls to be selected as a planning target.
+- Badge numbers and list numbers stay synchronized; clearing badges leaves the page's own layout and styling intact.
 - The log distinguishes proposals from actions that were actually performed.
+
+### Manual verification note
+
+The service-worker, provider, and safety checks run in the repository test suite. The local safety fixture is available at `practice/safety.html` through `npm run practice`. The internship-application Apply/Shop/Catalog/Safety and Full name/College/Next fixture remains a separate manual Chrome check before release.
 
 ## Phase 4 — Profile, saved skills, hardening, and release
 
@@ -160,6 +170,9 @@ flowchart TD
 ### Goals
 
 - Complete local personalization without creating standing automation permission.
+- Add an optional exact-origin Agent allowlist mode in Settings, with built-in loopback access, add/remove actions, and visible sensitive-origin blocks.
+- Apply URL classification at read, screenshot, agent scan/proposal, approval, and execution boundaries; recheck sensitive page and field state immediately before an approved action.
+- Add a persistent session Stop control and the second confirmation step for consequential Submit, Pay, and Send actions.
 - Consolidate safety, privacy, usability, and documentation.
 - Prepare the installable GitHub release and simple GitHub Pages landing page.
 
@@ -197,6 +210,34 @@ flowchart TD
 - Treat all page content and model output as untrusted.
 - Make unavailable capabilities and blocked operations visible to the user.
 - Preserve a clear, testable distinction between proposed, approved, and executed actions.
+
+## Phase 5 — Voice input and account sync
+
+**Schedule:** Account integration follows the four-week local-first release; voice is wired into the existing Chat and Browser Actions flows.
+
+### Voice input
+
+- Add microphone capture to the existing single Chat composer; do not add a second message box or a separate browser-action executor.
+- Use Chrome speech recognition after explicit microphone permission. If the side panel cannot show Chrome's first-use prompt, open a regular Sahayak extension permission page.
+- Disclose that Chrome speech recognition may process audio online. Put the transcript into the editable chat composer and let the user choose between sending a page question and copying the request into Browser Actions.
+- Handing a voice request to Browser Actions must only fill the existing task field. The user still starts planning, reviews each proposal, and approves each action independently.
+- Handle unsupported recognition, denied permission, empty transcripts, language selection, and cancellation without blocking typed chat.
+
+### Google sign-in and sync
+
+- Configure the implemented Google sign-in flow with the extension's OAuth client ID, Firebase Web API key, and Firebase project ID.
+- Enable Google Authentication and deploy `firestore.rules` before allowing users to sync. Never add Firebase service-account credentials to the extension.
+- Sync profile, saved skills, and non-secret provider/model preferences only after explicit opt-in. Keep Gemini and Groq API keys in device-local `chrome.storage.local`; ask users to enter them separately on each device.
+- Keep the extension usable signed out and offline. Provide clear sign-out, cloud-data deletion, per-user authorization rules, versioned records, and an explicit local/cloud choice when enabling or resuming sync.
+- Keep saved skills declarative and subject to the existing per-action approval and safety rules after sync. Never sync credentials, passwords, page contents, screenshots, chat history, or action history in this phase.
+- Keep project identifiers blank until configured. The Account screen must explain setup is required instead of pretending sign-in succeeded.
+
+### Phase 5 deliverables and exit criteria
+
+- Voice transcripts can be reviewed, edited, sent to Chat, or handed to the current action planner without skipping approval.
+- Google sign-in works after Firebase and OAuth project configuration; profile, skills, and non-secret provider preferences sync only with opt-in.
+- Provider keys remain local to each Chrome profile, and signed-out local use continues to work.
+- Permission denial, account sign-out, offline use, conflicting edits, and data deletion have visible, recoverable behavior.
 
 ## Scope decisions to protect the four-week deadline
 

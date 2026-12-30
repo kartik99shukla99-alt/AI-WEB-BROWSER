@@ -3,36 +3,150 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="Sahayak is a user-controlled AI assistant in the Chrome side panel." />
-  <title>Sahayak — AI browser assistant</title>
+  <meta name="theme-color" content="#17383a" />
+  <meta name="description" content="Sahayak is a page-aware Chrome side-panel assistant for grounded answers and user-approved browser actions." />
+  <title>Sahayak — understand the page, stay in control</title>
   <style>
-    :root { color-scheme: light; font: 16px/1.6 system-ui, sans-serif; color: #172033; background: #f5f7fb; }
-    body { margin: 0; } main { width: min(900px, calc(100% - 36px)); margin: 0 auto; }
-    header { padding: 82px 0 56px; } .tag { color: #315fce; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-    h1 { max-width: 700px; margin: 12px 0; font-size: clamp(2.5rem, 7vw, 4.6rem); line-height: 1.05; }
-    h2 { margin-top: 0; } .lead { max-width: 680px; color: #4b5568; font-size: 1.2rem; }
-    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
-    a.button { padding: 11px 16px; border-radius: 9px; background: #315fce; color: white; text-decoration: none; font-weight: 700; }
-    a.secondary { background: white; color: #23365f; border: 1px solid #d8deea; }
-    section { padding: 30px 0; border-top: 1px solid #dfe4ed; } .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; }
-    article { padding: 18px; border: 1px solid #e0e5ee; border-radius: 12px; background: white; }
-    footer { padding: 28px 0 50px; color: #596579; font-size: .92rem; }
+    :root {
+      color-scheme: light;
+      --ink: #172b2e;
+      --muted: #52666a;
+      --deep: #17383a;
+      --deep-2: #10292c;
+      --mint: #c9e4d7;
+      --gold: #e7a43c;
+      --paper: #f1f5f2;
+      --line: #d6e0db;
+      font: 16px/1.6 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--paper);
+      color: var(--ink);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; }
+    a { color: inherit; }
+    .wrap { width: min(1100px, calc(100% - 40px)); margin: 0 auto; }
+    .site-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 0; }
+    .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 780; letter-spacing: -.02em; }
+    .brand-mark { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 12px; color: #fff; background: linear-gradient(145deg, #67a5a0, #27696a); box-shadow: 0 5px 14px #071b1d40; }
+    .nav-links { display: flex; align-items: center; gap: 22px; color: #d4e0dc; font-size: 13px; }
+    .nav-links a { text-decoration: none; }
+    .nav-links a:hover { color: white; }
+    .hero { color: #f7faf8; background: radial-gradient(ellipse at 82% 10%, #477175 0, transparent 34%), linear-gradient(140deg, var(--deep), var(--deep-2)); }
+    .hero-inner { min-height: 530px; padding: 18px 0 72px; }
+    .eyebrow { margin: 0; color: #a9d3c5; font-size: 12px; font-weight: 760; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { max-width: 760px; margin: 28px 0 16px; font-family: Georgia, "Times New Roman", serif; font-size: clamp(44px, 8vw, 82px); font-weight: 500; letter-spacing: -.045em; line-height: .98; }
+    .hero-copy { max-width: 630px; margin: 0; color: #d5e1de; font-size: clamp(17px, 2.2vw, 21px); }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+    .button { display: inline-flex; min-height: 46px; align-items: center; justify-content: center; padding: 10px 17px; border: 1px solid transparent; border-radius: 999px; color: #202b28; background: var(--gold); font-size: 14px; font-weight: 780; text-decoration: none; transition: transform .15s ease, filter .15s ease; }
+    .button:hover { filter: brightness(1.06); transform: translateY(-1px); }
+    .button.secondary { border-color: #8ba9a5; color: #f5faf8; background: transparent; }
+    .hero-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 35px; }
+    .hero-meta span { padding: 5px 10px; border: 1px solid #ffffff2c; border-radius: 999px; color: #d6e5df; font-size: 11px; }
+    main { padding: 54px 0 70px; }
+    section { margin: 0 0 58px; }
+    .section-head { max-width: 680px; margin-bottom: 22px; }
+    h2 { margin: 0 0 8px; font-family: Georgia, "Times New Roman", serif; font-size: clamp(30px, 5vw, 43px); font-weight: 500; letter-spacing: -.025em; line-height: 1.1; }
+    .section-head p, .body-copy { margin: 0; color: var(--muted); }
+    .feature-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .feature { min-height: 190px; padding: 22px; border: 1px solid var(--line); border-radius: 17px; background: #fff; box-shadow: 0 8px 26px #17383a0a; }
+    .feature-icon { display: grid; width: 40px; height: 40px; place-items: center; margin-bottom: 14px; border-radius: 13px; color: #1f6866; background: #e1f0e9; font-size: 19px; font-weight: 800; }
+    h3 { margin: 0 0 6px; font-size: 17px; letter-spacing: -.02em; }
+    .feature p { margin: 0; color: var(--muted); font-size: 14px; }
+    .approval { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(230px, .9fr); gap: 24px; align-items: center; padding: 28px; border: 1px solid #d3e0da; border-radius: 20px; background: linear-gradient(115deg, #e4efea, #f9fbf9); }
+    .approval-rule { padding: 20px; border-left: 4px solid var(--gold); border-radius: 0 12px 12px 0; background: #fff; }
+    .approval-rule strong { display: block; margin-bottom: 5px; font-family: Georgia, "Times New Roman", serif; font-size: 21px; font-weight: 500; }
+    .approval-rule p { margin: 0; color: var(--muted); font-size: 14px; }
+    .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; counter-reset: step; }
+    .step { padding: 17px; border-top: 2px solid #8eb9aa; background: #fff; }
+    .step::before { counter-increment: step; content: "0" counter(step); display: block; margin-bottom: 9px; color: #2d7772; font-size: 12px; font-weight: 800; letter-spacing: .08em; }
+    .step p { margin: 0; color: var(--muted); font-size: 13px; }
+    .install-card { padding: 24px; border: 1px solid var(--line); border-radius: 18px; background: white; }
+    ol { padding-left: 21px; }
+    li { margin: 8px 0; padding-left: 3px; }
+    code { padding: 2px 5px; border-radius: 5px; background: #e9efeb; font-size: .9em; }
+    .safety { padding: 22px; border: 1px solid #ead7af; border-radius: 16px; background: #fff8e8; }
+    .safety h3 { color: #624716; }
+    .safety p { margin: 7px 0 0; color: #62563f; font-size: 14px; }
+    .doc-links { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 17px; }
+    .doc-links a { color: #286e69; font-size: 14px; font-weight: 720; }
+    footer { padding: 25px 0 35px; border-top: 1px solid var(--line); color: #667579; font-size: 13px; }
+    .footer-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    @media (max-width: 700px) {
+      .nav-links { gap: 12px; font-size: 12px; }
+      .feature-grid, .steps { grid-template-columns: 1fr; }
+      .feature { min-height: 0; }
+      .approval { grid-template-columns: 1fr; padding: 20px; }
+      .hero-inner { min-height: auto; padding-bottom: 55px; }
+    }
+    @media (max-width: 430px) {
+      .wrap { width: min(100% - 28px, 1100px); }
+      .site-header { align-items: flex-start; }
+      .nav-links a:first-child { display: none; }
+      .brand { font-size: 14px; }
+      main { padding-top: 40px; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .button { transition: none; } }
   </style>
 </head>
-<body><main>
-  <header>
-    <div class="tag">Chrome side-panel assistant</div>
-    <h1>Understand the page. Stay in control.</h1>
-    <p class="lead">Sahayak summarizes pages, answers questions from page context, explains screenshots, and proposes browser actions one step at a time for your approval.</p>
-    <div class="actions"><a class="button" href="https://github.com/kartik99shukla99-alt/AI-WEB-BROWSER/releases/latest">Get the latest release</a><a class="button secondary" href="https://github.com/kartik99shukla99-alt/AI-WEB-BROWSER">View source on GitHub</a></div>
-  </header>
-  <section><h2>What it does</h2><div class="grid">
-    <article><h3>Grounded page chat</h3><p>Summaries and follow-up questions use the supported page context. English and Hinglish are available.</p></article>
-    <article><h3>Screen questions</h3><p>Ask about the visible viewport or use the plus button to select a screen area. Captures are sent for the request and not saved by Sahayak.</p></article>
-    <article><h3>Approved actions</h3><p>Review each proposed click or field change. Approve, skip, or stop; sensitive and high-risk operations are blocked.</p></article>
-    <article><h3>Local personalization</h3><p>Optional profile fields and declarative saved skills stay in this Chrome profile. Every skill action still needs approval.</p></article>
-  </div></section>
-  <section><h2>Install from source</h2><ol><li>Install Node.js 20 or newer and clone the repository.</li><li>Run <code>npm install</code> and <code>npm run build</code>.</li><li>Open <code>chrome://extensions</code>, enable Developer mode, choose Load unpacked, and select the repository folder.</li><li>Configure an AI provider in the extension. Keys remain in Chrome extension storage.</li></ol></section>
-  <section><h2>Privacy and limitations</h2><p>Page context and profile values are sent only for requests that need them. Profile values are not used by regular chat. Saved skill field mappings may be sent to the configured provider for that skill proposal. Sahayak does not automate form submission, payments, deletion, publishing, consent, or account/security changes. Chrome internal pages are unavailable.</p></section>
-  <footer>Sahayak is a user-controlled browser assistant. Review every proposed action before approving it.</footer>
-</main></body></html>
+<body>
+  <div class="hero">
+    <div class="wrap hero-inner">
+      <nav class="site-header" aria-label="Main navigation">
+        <a class="brand" href="#top"><span class="brand-mark" aria-hidden="true">S</span><span>Sahayak</span></a>
+        <div class="nav-links"><a href="#features">What it does</a><a href="#safety">Safety</a><a href="#install">Install</a><a href="https://github.com/kartik99shukla99-alt/AI-WEB-BROWSER">GitHub ↗</a></div>
+      </nav>
+      <header id="top">
+        <p class="eyebrow">A user-controlled Chrome side-panel assistant</p>
+        <h1>Understand the page.<br />Stay in control.</h1>
+        <p class="hero-copy">Sahayak helps you read, ask, and act on the page you have open. Browser actions are proposed one at a time and wait for your approval.</p>
+        <div class="actions">
+          <a class="button" href="https://github.com/kartik99shukla99-alt/AI-WEB-BROWSER/releases/latest">Download the latest release</a>
+          <a class="button secondary" href="https://github.com/kartik99shukla99-alt/AI-WEB-BROWSER">View the project</a>
+        </div>
+        <div class="hero-meta" aria-label="Project details"><span>Chrome Manifest V3</span><span>English + Hinglish</span><span>Local profile and skills</span></div>
+      </header>
+    </div>
+  </div>
+
+  <main class="wrap">
+    <section id="features">
+      <div class="section-head"><h2>What it does</h2><p>Page understanding and browser actions share one side panel, with the user deciding when Sahayak reads or acts.</p></div>
+      <div class="feature-grid">
+        <article class="feature"><span class="feature-icon" aria-hidden="true">01</span><h3>Read</h3><p>Summarize supported articles and public YouTube videos. Ask follow-up questions grounded in the current page.</p></article>
+        <article class="feature"><span class="feature-icon" aria-hidden="true">02</span><h3>Chat by text or voice</h3><p>Explain, translate, or draft from selected text. Ask about a screenshot, or speak a request and review its transcript before sending or planning an action.</p></article>
+        <article class="feature"><span class="feature-icon" aria-hidden="true">03</span><h3>Act with you</h3><p>Scan visible controls, select targets, and review one proposed browser action at a time.</p></article>
+      </div>
+    </section>
+
+    <section aria-labelledby="approval-heading">
+      <div class="approval">
+        <div><p class="eyebrow">THE APPROVAL RULE</p><h2 id="approval-heading">Nothing runs until you say so.</h2><p class="body-copy">Sahayak checks the current page and target again before a browser action. You can approve, skip, or stop the task.</p></div>
+        <div class="approval-rule"><strong>You remain the operator.</strong><p>Submit, Pay, and Send actions ask for an extra confirmation. Sensitive URLs and protected fields stay blocked.</p></div>
+      </div>
+    </section>
+
+    <section id="safety">
+      <div class="section-head"><h2>Choose how open the agent should be</h2><p>Browser actions work on regular supported pages by default. Turn on the optional exact-origin allowlist in Settings to limit actions to localhost, 127.0.0.1, and origins you add.</p></div>
+      <div class="safety"><h3>Sensitive pages stay blocked.</h3><p>Banking, payment, health, identity, sign-in pages, and protected fields remain unavailable even when allowlist restriction is off. Every browser action still needs your approval. Profile, saved skills, and non-secret provider preferences sync only after Google sign-in and opt-in. Provider API keys and action history stay in this Chrome profile.</p></div>
+    </section>
+
+    <section aria-labelledby="flow-heading">
+      <div class="section-head"><h2 id="flow-heading">A short path from question to action</h2><p>Keep the browser task visible and reviewable at every step.</p></div>
+      <div class="steps"><article class="step"><h3>Open the side panel</h3><p>Visit a supported page and ask a page-grounded question or choose Browser Actions.</p></article><article class="step"><h3>Review the proposal</h3><p>Scan the controls, describe the task, and inspect the exact target and value Sahayak proposes.</p></article><article class="step"><h3>Approve each step</h3><p>Approve or skip the proposed step. Stop the agent whenever you need to take over.</p></article></div>
+    </section>
+
+    <section id="install">
+      <div class="section-head"><h2>Install Sahayak</h2><p>Use a release ZIP for the quickest install, or load the source folder in Chrome for development.</p></div>
+      <div class="install-card">
+        <h3>From a GitHub release</h3>
+        <ol><li>Download the latest Sahayak ZIP from <a href="https://github.com/kartik99shukla99-alt/AI-WEB-BROWSER/releases/latest">GitHub Releases</a> and extract it.</li><li>Open <code>chrome://extensions</code> in desktop Chrome and enable Developer mode.</li><li>Select <strong>Load unpacked</strong> and choose the extracted extension folder.</li><li>Open Settings in Sahayak and configure a provider API key. Keys are stored in this Chrome profile.</li></ol>
+        <p class="body-copy">For the safety fixture, clone the repository, run <code>npm install</code> and <code>npm run practice</code>, then open <code>http://127.0.0.1:4173/safety.html</code>.</p>
+        <div class="doc-links"><a href="https://github.com/kartik99shukla99-alt/AI-WEB-BROWSER/blob/main/README.md">Read the README ↗</a><a href="https://github.com/kartik99shukla99-alt/AI-WEB-BROWSER/blob/main/docs/architecture.md">Architecture ↗</a><a href="https://github.com/kartik99shukla99-alt/AI-WEB-BROWSER/blob/main/docs/implementation-plan.md">Implementation plan ↗</a></div>
+      </div>
+    </section>
+  </main>
+
+  <footer><div class="wrap footer-row"><span>Sahayak — a page-aware assistant you control.</span><a href="https://github.com/kartik99shukla99-alt/AI-WEB-BROWSER">Source code on GitHub</a></div></footer>
+</body>
+</html>

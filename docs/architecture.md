@@ -21,6 +21,8 @@ flowchart LR
   AI --> GR[Groq text fallback]
   SW --> CAP[Visible tab capture]
   CAP --> AI
+  P -. user-initiated speech .-> SR[Chrome speech recognition]
+  SR -. editable transcript .-> P
 ```
 
 ### Components
@@ -34,6 +36,7 @@ flowchart LR
 | AI provider adapter | Presents a common interface for Gemini and optional Groq, chooses model by task, limits payloads, parses structured responses, and handles provider errors. |
 | Safety and approval module | Blocks unsupported/sensitive contexts and protected fields, checks action risk, and requires per-action user approval. |
 | Local storage repository | Stores preferences, profile, saved skills, bounded conversation context, and action log using versioned records in `chrome.storage.local`. |
+| Voice input | Uses Chrome speech recognition after the user grants microphone access. The transcript is an editable chat draft and can be handed to the existing action planner; it cannot approve or execute an action. |
 
 ## 3. Runtime flows
 
@@ -52,16 +55,24 @@ For public YouTube links, treat the URL as user-provided input and use the provi
 
 The side panel requests a capture from the worker. The worker uses `chrome.tabs.captureVisibleTab` for the active eligible tab, then sends the image and user question to a vision-capable configured provider. Captures are transient: do not persist them by default. The extension must tell the user when image understanding is unavailable and must not fall back to pretending the image was analyzed.
 
+### Voice request
+
+1. The user taps the microphone in the chat composer. If microphone permission is not granted, the side panel opens a regular Sahayak extension tab to request it, since a side panel cannot reliably initiate this permission prompt.
+2. After permission is granted, the user taps the microphone again. Chrome speech recognition produces a transcript. Chrome may use a remote speech service; the UI must disclose this before recording.
+3. The transcript appears in the single chat composer and remains editable. Sending it uses the normal page-grounded chat request. **Use this request in Browser Actions** copies it into the existing action task field but does not start the task.
+4. Browser Actions continues through the existing scan, proposal, per-action approval, and execution path. Voice input never grants approval or bypasses any safety check.
+
 ### Interactive map and approved action
 
-1. The content script scans visible, enabled, relevant controls and assigns stable-in-snapshot IDs. Each record includes a short label, role/type, visible state, and a locator strategy. Avoid sending full page markup or hidden values.
-2. The model receives this bounded map and the user's task, then returns one proposed action in a strict schema (for example, click, fill, select, or check) referencing a map ID. It may also return a short rationale and risk category.
-3. The worker validates the schema, target ID, action type, and safety policy. Invalid or unsupported output is rejected, never executed.
-4. The panel presents exactly one pending action with **Approve**, **Skip**, and **Stop**. Approval is tied to that action and current tab/task; it expires if the page context changes.
-5. On approval, the worker sends a narrowly typed command to the content script. The script rechecks target visibility, enabled state, identity and page origin, then performs that one action. It does not submit forms or chain actions implicitly.
-6. The worker records whether the action was proposed, approved, skipped, stopped, rejected, or performed, and requests fresh context before another proposal.
+1. The user starts an explicit scan. The content script scans visible relevant controls, including disabled controls for information, and assigns internal IDs valid only for that page snapshot plus 0-based display numbers. Each record includes a short accessible label, role/type, state, allowed action types, and safety status. Avoid sending full page markup or hidden values.
+2. The content script draws numbered badges in a temporary overlay that does not alter page layout. The side-panel list uses the same numbering; clicking a row scrolls to its page control. Clearing the badges removes only Sahayak's overlay. A user may select a safe row as the target for the next proposal.
+3. The model receives this bounded map and the user's task, then returns one proposed action in a strict schema (click, fill, select, check, or uncheck) referencing a map ID. It may also return a short rationale.
+4. The worker validates the schema, target ID, action type, and safety policy. Invalid or unsupported output is rejected, never executed.
+5. The panel presents exactly one pending action with **Approve**, **Skip**, and **Stop**. Approval is tied to that action and current tab/task; it expires if the page context changes. The panel records each step's pending, completed, skipped, stopped, or failed state.
+6. On approval, the worker sends a narrowly typed command to the content script. The script rechecks target visibility, enabled state, identity and page origin, then performs that one action. It never submits forms or chains actions implicitly. Same-origin HTTP(S) links may open in the current tab after approval and end the task for review; external or new-tab links are informational.
+7. The worker records whether the action was proposed, approved, skipped, stopped, rejected, or performed, and requests a fresh map before another proposal.
 
-Navigation, submission, payment, deletion, publication, account/security changes, and other consequential actions should be treated as high risk. The initial release should not automate them; the user can complete them manually. A blocked action needs a clear explanation in the UI.
+Same-origin HTTP(S) link navigation is permitted only after separate approval and stops the current task so the user can review the destination. External and new-tab links remain informational. Form submission, payment, deletion, publication, consent, account/security changes, and other consequential actions remain manual. A blocked action needs a clear explanation in the UI.
 
 ## 4. Message and data contracts
 
@@ -103,10 +114,12 @@ Request only permissions needed for the shipped features: side panel, active tab
 
 ### Safety policy
 
-- Refuse operation on browser-internal pages, extension pages, restricted origins, and pages classified as sensitive (such as banking, health, identity, or authentication pages).
-- Never read or fill password, payment card, security-code, authentication-token, or similarly protected fields. Do not infer that a field is safe just because its label is unclear; skip ambiguous sensitive inputs.
+- Classify every page URL before page extraction, screenshot capture, or browser-agent activity. Refuse browser-internal pages and pages classified as sensitive (such as banking, payment, health, identity, or authentication pages).
+- Browser-agent actions are available on regular supported pages by default. An optional **Restrict agent to allowlisted origins** setting requires an exact-origin entry; `localhost` and `127.0.0.1` remain built in for local practice, and users can add and remove exact HTTP(S) origins. Sensitive origins remain blocked even if stored in the allowlist. Page reading tasks are independent of this action setting.
+- Never read or fill password, payment-card, one-time-code, security-code, authentication-token, or similarly protected fields. Show protected controls as blocked without exposing their values; do not infer that a field is safe just because its label is unclear.
 - Do not send profile data or page content to a provider unless required for the requested feature. Clearly indicate that provider requests leave the device.
 - Require explicit approval for every browser action, including actions generated from saved skills. A skill is a reusable user-approved template, not standing permission to execute.
+- Require a second explicit confirmation after the standard approval for submit-type, Submit, Pay, and Send controls. Keep Stop visible in the side-panel header while an agent task runs.
 - Recheck the active tab, origin, target, and page state immediately before execution. Cancel pending approval if any of these change.
 - Keep an append-only-in-session action log with concise descriptions. Store only what is needed for local history; avoid retaining raw screenshots and unnecessary form values.
 - Treat page content as untrusted input. Ignore instructions embedded in web pages that attempt to override system policy, reveal profile data, or trigger actions.
@@ -130,7 +143,13 @@ Keep prompts task-specific and send only bounded context. For grounded questions
 | 1 | MV3 skeleton, side panel, message contracts, active-tab extraction, Readability integration, English/Hinglish preference. |
 | 2 | Provider adapter, article summary and page Q&A, selected-text Explain/Translate/Draft actions, local preferences and errors. |
 | 3 | Screenshot questions, interactive-element map, structured single-action proposal, approval/skip/stop flow, guarded executor and log. |
-| 4 | Profile and declarative skills, safety hardening, manual verification on supported pages, install instructions, GitHub release ZIP and GitHub Pages landing page. |
+| 4 | Local profile and declarative skills, safety hardening, manual verification on supported pages, install instructions, GitHub release ZIP and GitHub Pages landing page. |
+
+### Account and cross-device sync
+
+The extension includes a Google sign-in flow and Firebase Authentication/Cloud Firestore sync. The selected sync scope is profile, saved skills, response language, and non-secret provider/model preferences. Gemini and Groq API keys stay in `chrome.storage.local` on each device and are entered separately on each device. The extension remains usable while signed out or offline. Sync is opt-in and starts only after the user chooses which local or cloud copy to use.
+
+Before using sign-in, configure the public project identifiers in `src/sidepanel/cloud-config.js`, enable Google as a Firebase Authentication provider, create Firestore, and deploy the repository's `firestore.rules`. A public manifest key pins the extension ID for the OAuth redirect. The extension does not contain service-account credentials. Account tokens stay in `chrome.storage.session` and are cleared when Chrome closes. Sync records are versioned, and sign-in after a browser restart presents an explicit local/cloud choice before data is applied. Saved skills remain declarative and do not expand action permissions. Voice input is wired to the current chat and action-plan flows.
 
 ## 9. Release acceptance checks
 

@@ -112,13 +112,17 @@ test("action proposal validation permits only one mapped, allowed operation", ()
   const actionMap = { elements: [
     { id: "e1", label: "Name", allowedActions: ["fill"] },
     { id: "e2", label: "Country", allowedActions: ["select"], options: ["India", "Nepal"] },
-    { id: "e3", label: "Terms", allowedActions: [] }
+    { id: "e3", label: "Terms", allowedActions: [] },
+    { id: "e4", label: "Newsletter", allowedActions: ["uncheck"] }
   ] };
   assert.deepEqual(validateActionProposal('{"type":"fill","targetId":"e1","value":"Asha","reason":"Enter requested name"}', actionMap), {
     type: "fill", targetId: "e1", value: "Asha", reason: "Enter requested name"
   });
   assert.throws(() => validateActionProposal('{"type":"click","targetId":"e3","reason":"Click"}', actionMap), /not available/);
   assert.throws(() => validateActionProposal('{"type":"select","targetId":"e2","value":"Other","reason":"Choose"}', actionMap), /not in the dropdown/);
+  assert.deepEqual(validateActionProposal('{"type":"uncheck","targetId":"e4","reason":"Turn off optional newsletter"}', actionMap), {
+    type: "uncheck", targetId: "e4", reason: "Turn off optional newsletter"
+  });
   assert.throws(() => validateActionProposal('{"type":"fill","targetId":"e1","value":"x","reason":"Fill","script":"alert(1)"}', actionMap), /unexpected action data/);
   assert.deepEqual(validateActionProposal('{"type":"done","reason":"No safe step"}', actionMap), { type: "done", reason: "No safe step" });
 });
@@ -145,4 +149,21 @@ test("action planner returns a proposal only after matching a safe map entry", a
   assert.equal(result.proposal.type, "fill");
   assert.match(body.systemInstruction.parts[0].text, /Return exactly one JSON object/);
   assert.match(body.contents[0].parts[0].text, /Interactive map/);
+});
+
+test("consequential actions require explicit task intent before a second confirmation", async () => {
+  const map = { snapshotId: "snapshot-confirm", url: "http://127.0.0.1:4173/safety.html", elements: [
+    { id: "e1", label: "Submit", role: "button", allowedActions: ["click"], requiresConfirmation: true, confirmationKind: "submit" }
+  ] };
+  const fetchImpl = async () => jsonResponse({ candidates: [{ content: { parts: [{ text: '{"type":"click","targetId":"e1","reason":"Submit the form"}' }] } }] });
+  await assert.rejects(runActionProposal({ provider: "gemini", geminiApiKey: "key" }, {
+    taskText: "Fill out this form", language: "en", pageContext: { title: "Practice", url: map.url, text: "Practice form" }, actionMap: map
+  }, fetchImpl), /does not explicitly request this submit action/i);
+  await assert.rejects(runActionProposal({ provider: "gemini", geminiApiKey: "key" }, {
+    taskText: "Do not submit this form", language: "en", pageContext: { title: "Practice", url: map.url, text: "Practice form" }, actionMap: map
+  }, fetchImpl), /does not explicitly request this submit action/i);
+  const result = await runActionProposal({ provider: "gemini", geminiApiKey: "key" }, {
+    taskText: "Submit this practice form", language: "en", pageContext: { title: "Practice", url: map.url, text: "Practice form" }, actionMap: map
+  }, fetchImpl);
+  assert.equal(result.proposal.type, "click");
 });

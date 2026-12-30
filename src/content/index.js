@@ -5,20 +5,27 @@ import { cleanText, hasSensitiveFormFields, isSensitivePageUrl } from "../shared
 const MAX_TEXT_LENGTH = 60_000;
 const MAX_SELECTION_LENGTH = 12_000;
 let latestActionSnapshot = null;
+let actionBadgeHost = null;
+let actionBadgeRoot = null;
+let actionBadgeObserver = null;
+let actionBadgeHandlers = null;
 
-const BLOCKED_ACTION_LABEL = /submit|purchase|pay|checkout|delete|remove|erase|publish|post|send|confirm|accept|agree|consent|terms|privacy|password|sign.?out|log.?out|account|security|unsubscribe/i;
+const BLOCKED_ACTION_LABEL = /purchase|checkout|delete|remove|erase|publish|post|confirm|accept|agree|consent|terms|privacy|password|sign.?out|log.?out|account|security|unsubscribe/i;
+const EXTRA_CONFIRMATION_LABEL = /submit|pay|send/i;
 
 function isSensitiveContext() {
-  if (isSensitivePageUrl(location.href)) return true;
-  const fields = Array.from(document.querySelectorAll("input, textarea"), (field) => ({
-    type: field.type,
-    name: field.name,
-    id: field.id,
-    autocomplete: field.autocomplete,
-    ariaLabel: field.getAttribute("aria-label"),
-    placeholder: field.placeholder
-  }));
-  return hasSensitiveFormFields(fields);
+  return isSensitivePageUrl(location.href);
+}
+
+function isSensitiveControl(element) {
+  return hasSensitiveFormFields([{
+    type: element.type,
+    name: element.name,
+    id: element.id,
+    autocomplete: element.autocomplete,
+    ariaLabel: element.getAttribute("aria-label"),
+    placeholder: element.placeholder
+  }]);
 }
 
 function extractPage() {
@@ -55,11 +62,12 @@ function elementLabel(element) {
     ? labelledBy.split(/\s+/).map((id) => document.getElementById(id)?.innerText || "").join(" ")
     : "";
   const associatedLabel = element.labels ? Array.from(element.labels).map((label) => label.innerText || label.textContent || "").join(" ") : "";
-  return cleanText([
+  const labels = [
     element.getAttribute("aria-label"), referencedLabel, associatedLabel,
     isSelect ? "" : element.innerText, isSelect ? "" : element.textContent, element.title,
     element.placeholder, element.name
-  ].filter(Boolean).join(" "), 180);
+  ].map((value) => cleanText(value, 180)).filter(Boolean);
+  return cleanText([...new Set(labels)].join(" "), 180);
 }
 
 function isVisible(element) {
@@ -71,17 +79,33 @@ function isVisible(element) {
     rect.width > 0 && rect.height > 0 && intersectsViewport;
 }
 
+function isUnobscured(element) {
+  const rect = element.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  const x = Math.min(innerWidth - 1, Math.max(0, rect.left + rect.width / 2));
+  const y = Math.min(innerHeight - 1, Math.max(0, rect.top + rect.height / 2));
+  const topmost = document.elementsFromPoint(x, y)[0];
+  return Boolean(topmost && (topmost === element || element.contains(topmost)));
+}
+
 function getControlActions(element, label) {
   const tag = element.tagName.toLowerCase();
   const type = String(element.type || "").toLowerCase();
-  if (element.disabled || element.readOnly || element.getAttribute("aria-disabled") === "true" || !label || BLOCKED_ACTION_LABEL.test(label)) return [];
-  if (tag === "a") return [];
-  if (tag === "button" || (tag === "input" && type === "button")) {
-    if (type !== "button" || element.form) return [];
+  if (element.disabled || element.readOnly || element.getAttribute("aria-disabled") === "true" || !label ||
+      isSensitiveControl(element) || BLOCKED_ACTION_LABEL.test(label)) return [];
+  if (tag === "a") {
+    try {
+      const targetUrl = new URL(element.href, location.href);
+      return targetUrl.origin === location.origin && ["http:", "https:"].includes(targetUrl.protocol) &&
+        (!element.target || element.target === "_self") && !isSensitivePageUrl(targetUrl.href) && isUnobscured(element) ? ["click"] : [];
+    } catch { return []; }
+  }
+  if ((tag === "button" && ["button", "submit"].includes(type)) || (tag === "input" && ["button", "submit"].includes(type))) {
+    if (!isUnobscured(element)) return [];
     return ["click"];
   }
   if (tag === "select") return Array.from(element.options).some((option) => !option.disabled && option.textContent.trim()) ? ["select"] : [];
-  if (type === "checkbox") return element.checked ? [] : ["check"];
+  if (type === "checkbox") return element.checked ? ["uncheck"] : ["check"];
   if (tag === "textarea" || (tag === "input" && ["text", "email", "tel", "url", "search"].includes(type))) return ["fill"];
   return [];
 }
@@ -92,22 +116,31 @@ function createActionMap() {
   const elements = new Map();
   const items = [];
   for (const element of candidates) {
-    if (!isVisible(element) || element.disabled || element.readOnly || element.getAttribute("aria-disabled") === "true") continue;
+    if (!isVisible(element)) continue;
     const label = elementLabel(element);
     if (!label) continue;
     const tag = element.tagName.toLowerCase();
     const type = String(element.type || "").toLowerCase();
-    if (tag === "input" && hasSensitiveFormFields([{
-      type, name: element.name, id: element.id, autocomplete: element.autocomplete,
-      ariaLabel: element.getAttribute("aria-label"), placeholder: element.placeholder
-    }])) continue;
+    const protectedField = isSensitiveControl(element);
+    const confirmationKind = type === "submit" ? "submit" : EXTRA_CONFIRMATION_LABEL.exec(label)?.[0]?.toLowerCase() || "";
     const targetId = `e${items.length + 1}`;
     const allowedActions = getControlActions(element, label);
     const item = {
       id: targetId,
-      role: tag === "a" ? "link" : element.getAttribute("role") || (tag === "button" || type === "button" ? "button" : tag),
+      role: tag === "a" ? "link" : element.getAttribute("role") || (tag === "button" || ["button", "submit"].includes(type) ? "button" : tag),
       label,
       type,
+      number: items.length,
+      state: type === "checkbox" ? (element.checked ? "checked" : "unchecked")
+        : element.disabled || element.getAttribute("aria-disabled") === "true" ? "disabled"
+          : element.readOnly ? "read-only" : "enabled",
+      safeToInteract: allowedActions.length > 0,
+      safetyNote: protectedField ? "Protected field; never available to the agent"
+        : allowedActions.length && confirmationKind ? "Requires approval and a second confirmation"
+          : allowedActions.length ? "Allowed after approval" : "Informational only or blocked by safety rules",
+      requiresConfirmation: Boolean(allowedActions.length && confirmationKind),
+      confirmationKind,
+      protectedField,
       allowedActions
     };
     if (tag === "input" && type === "checkbox") item.checked = Boolean(element.checked);
@@ -118,7 +151,73 @@ function createActionMap() {
   }
   const snapshotId = crypto.randomUUID();
   latestActionSnapshot = { snapshotId, url: location.href, elements };
+  renderActionBadges();
   return { snapshotId, url: location.href, elements: items };
+}
+
+function clearActionBadges() {
+  actionBadgeObserver?.disconnect();
+  actionBadgeObserver = null;
+  if (actionBadgeHandlers) {
+    window.removeEventListener("scroll", actionBadgeHandlers.update, true);
+    window.removeEventListener("resize", actionBadgeHandlers.update, true);
+  }
+  actionBadgeHandlers = null;
+  actionBadgeHost?.remove();
+  actionBadgeHost = null;
+  actionBadgeRoot = null;
+}
+
+function renderActionBadges() {
+  clearActionBadges();
+  if (!latestActionSnapshot || latestActionSnapshot.url !== location.href) return;
+  actionBadgeHost = document.createElement("div");
+  actionBadgeHost.dataset.sahayakOverlay = "action-badges";
+  actionBadgeHost.setAttribute("aria-hidden", "true");
+  actionBadgeHost.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483646;pointer-events:none;";
+  const shadow = actionBadgeHost.attachShadow({ mode: "closed" });
+  actionBadgeRoot = shadow;
+  const badgeById = new Map();
+  for (const [id, { element }] of latestActionSnapshot.elements) {
+    const badge = document.createElement("span");
+    badge.textContent = String(Number(id.slice(1)) - 1);
+    badge.style.cssText = "all:initial;position:absolute;display:grid;place-items:center;min-width:22px;height:22px;padding:0 5px;border:2px solid white;border-radius:999px;background:#1769d2;color:white;font:700 12px/1 system-ui,sans-serif;box-shadow:0 2px 7px #0006;box-sizing:border-box;";
+    shadow.append(badge);
+    badgeById.set(id, badge);
+  }
+  document.documentElement.append(actionBadgeHost);
+  const update = () => {
+    if (!actionBadgeHost?.isConnected) { clearActionBadges(); return; }
+    for (const [id, badge] of badgeById) {
+      const target = latestActionSnapshot?.elements.get(id)?.element;
+      const rect = target?.isConnected ? target.getBoundingClientRect() : null;
+      badge.hidden = !rect || rect.width <= 0 || rect.height <= 0 || rect.bottom < 0 || rect.top > innerHeight || rect.right < 0 || rect.left > innerWidth;
+      if (rect && !badge.hidden) {
+        badge.style.left = `${Math.max(0, rect.left - 8)}px`;
+        badge.style.top = `${Math.max(0, rect.top - 9)}px`;
+      }
+    }
+  };
+  actionBadgeHandlers = { update };
+  window.addEventListener("scroll", update, true);
+  window.addEventListener("resize", update, true);
+  actionBadgeObserver = new MutationObserver(() => requestAnimationFrame(update));
+  actionBadgeObserver.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "hidden", "disabled"] });
+  update();
+}
+
+function focusActionTarget(targetId, snapshotId) {
+  const snapshot = latestActionSnapshot;
+  if (!snapshot || snapshot.snapshotId !== snapshotId || snapshot.url !== location.href) throw new Error("The page scan is out of date. Scan the page again.");
+  const target = snapshot.elements.get(targetId)?.element;
+  if (!target?.isConnected || !isVisible(target)) throw new Error("That control is no longer visible. Scan the page again.");
+  target.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+  const badge = actionBadgeRoot?.querySelectorAll("span")[Number(targetId.slice(1)) - 1];
+  if (badge) {
+    badge.style.background = "#d84f93";
+    setTimeout(() => { if (badge.isConnected) badge.style.background = "#1769d2"; }, 1200);
+  }
+  return { ok: true };
 }
 
 function dispatchFormEvents(element) {
@@ -127,6 +226,7 @@ function dispatchFormEvents(element) {
 }
 
 function executeApprovedAction(payload) {
+  if (isSensitiveContext()) throw new Error("sensitive_page: Browser actions are blocked on this sensitive page.");
   const snapshot = latestActionSnapshot;
   if (!snapshot || snapshot.snapshotId !== payload.snapshotId || snapshot.url !== location.href) {
     throw new Error("The page or element map changed. Request a new action proposal.");
@@ -134,14 +234,20 @@ function executeApprovedAction(payload) {
   const target = snapshot.elements.get(payload.targetId);
   const element = target?.element;
   if (!element || !isVisible(element) || element.disabled || element.readOnly) throw new Error("The proposed control is no longer available.");
+  if (isSensitiveControl(element)) throw new Error("This protected field cannot be used by the agent.");
   const label = elementLabel(element);
   const actions = getControlActions(element, label);
   if (label !== target.label || !target.allowedActions.includes(payload.type)) throw new Error("The control changed after it was mapped. Request a new proposal.");
   if (BLOCKED_ACTION_LABEL.test(label) || !actions.includes(payload.type)) throw new Error("This control is blocked by Sahayak's safety rules.");
 
   if (payload.type === "click") {
-    if (element.tagName.toLowerCase() !== "button" || element.type !== "button" || element.form) throw new Error("Only safe standalone buttons can be clicked.");
-    element.click();
+    if (element.tagName.toLowerCase() === "a") {
+      const targetUrl = new URL(element.href, location.href);
+      if (targetUrl.origin !== location.origin || !["http:", "https:"].includes(targetUrl.protocol) ||
+          (element.target && element.target !== "_self") || isSensitivePageUrl(targetUrl.href)) throw new Error("Only safe same-site links can be opened by an approved action.");
+      element.click();
+    } else if ((element.tagName.toLowerCase() === "button" || element.tagName.toLowerCase() === "input") && element.type === "button") element.click();
+    else throw new Error("Only safe buttons and same-site links can be clicked.");
   } else if (payload.type === "fill") {
     if (typeof payload.value !== "string" || !payload.value.trim() || payload.value.length > 1_000) throw new Error("The proposed field value is empty or too long.");
     const prototype = element.tagName.toLowerCase() === "textarea" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -155,6 +261,10 @@ function executeApprovedAction(payload) {
   } else if (payload.type === "check") {
     if (element.type !== "checkbox" || element.checked) throw new Error("The checkbox is already checked or unsupported.");
     element.checked = true;
+    dispatchFormEvents(element);
+  } else if (payload.type === "uncheck") {
+    if (element.type !== "checkbox" || !element.checked) throw new Error("The checkbox is already unchecked or unsupported.");
+    element.checked = false;
     dispatchFormEvents(element);
   } else {
     throw new Error("Unsupported browser action.");
@@ -227,6 +337,16 @@ if (!globalThis.__sahayakContentScriptInstalled) {
       } catch (error) {
         sendResponse({ ok: false, error: error?.message || "Interactive controls could not be mapped." });
       }
+      return false;
+    }
+    if (isMessage(message, MessageType.ACTION_CLEAR_BADGES)) {
+      clearActionBadges();
+      sendResponse({ ok: true });
+      return false;
+    }
+    if (isMessage(message, MessageType.ACTION_FOCUS)) {
+      try { sendResponse({ ok: true, result: focusActionTarget(message.payload.targetId, message.payload.snapshotId) }); }
+      catch (error) { sendResponse({ ok: false, error: error?.message || "Could not locate that control." }); }
       return false;
     }
     if (isMessage(message, MessageType.ACTION_EXECUTE)) {

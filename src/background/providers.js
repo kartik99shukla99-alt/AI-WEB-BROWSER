@@ -268,12 +268,12 @@ export function validateActionProposal(rawText, actionMap, skill = null) {
     if (keys.join(",") !== "reason,type" || typeof proposal.reason !== "string") throw new Error("The model returned an invalid completion response.");
     return { type: "done", reason: proposal.reason.slice(0, 300) };
   }
-  if (!new Set(["click", "fill", "select", "check"]).has(proposal.type) ||
+  if (!new Set(["click", "fill", "select", "check", "uncheck"]).has(proposal.type) ||
       typeof proposal.targetId !== "string" || typeof proposal.reason !== "string" ||
-      !["click", "check"].includes(proposal.type) && typeof proposal.value !== "string") {
+      !["click", "check", "uncheck"].includes(proposal.type) && typeof proposal.value !== "string") {
     throw new Error("The model proposed an unsupported browser action. No action was performed.");
   }
-  const expectedKeys = ["reason", "targetId", "type", ...(["click", "check"].includes(proposal.type) ? [] : ["value"])].sort();
+  const expectedKeys = ["reason", "targetId", "type", ...(["click", "check", "uncheck"].includes(proposal.type) ? [] : ["value"])].sort();
   if (keys.join(",") !== expectedKeys.join(",")) throw new Error("The model returned unexpected action data. No action was performed.");
   const target = actionMap.elements.find((item) => item.id === proposal.targetId);
   if (skill && !skill.allowedActionTypes.includes(proposal.type)) throw new Error("This action type is not allowed by the selected saved skill.");
@@ -286,7 +286,7 @@ export function validateActionProposal(rawText, actionMap, skill = null) {
       if (!mapped || proposal.value !== mapped.value) throw new Error("This saved skill permits only its mapped profile value for that field.");
     }
   }
-  if (proposal.type === "click" || proposal.type === "check") delete proposal.value;
+  if (["click", "check", "uncheck"].includes(proposal.type)) delete proposal.value;
   return { type: proposal.type, targetId: proposal.targetId, ...(proposal.value !== undefined ? { value: proposal.value } : {}), reason: proposal.reason.slice(0, 300) };
 }
 
@@ -301,8 +301,8 @@ export async function runActionProposal(settingsInput, request, fetchImpl = fetc
   }
   const systemInstruction = [
     buildSystemInstruction(request.language),
-    "You are proposing a browser action, never executing it. Return exactly one JSON object and no markdown. Allowed responses: {\"type\":\"done\",\"reason\":\"...\"}, {\"type\":\"click\",\"targetId\":\"e1\",\"reason\":\"...\"}, {\"type\":\"fill\",\"targetId\":\"e1\",\"value\":\"...\",\"reason\":\"...\"}, {\"type\":\"select\",\"targetId\":\"e1\",\"value\":\"visible option label\",\"reason\":\"...\"}, or {\"type\":\"check\",\"targetId\":\"e1\",\"reason\":\"...\"}.",
-    "Choose only an element whose allowedActions contains the requested action. Links and controls with no allowed action are informational only. Do not submit forms, navigate, send, purchase, publish, delete, consent, or change account/security settings. Return type done if no safe action is needed."
+    "You are proposing a browser action, never executing it. Return exactly one JSON object and no markdown. Allowed responses: {\"type\":\"done\",\"reason\":\"...\"}, {\"type\":\"click\",\"targetId\":\"e1\",\"reason\":\"...\"}, {\"type\":\"fill\",\"targetId\":\"e1\",\"value\":\"...\",\"reason\":\"...\"}, {\"type\":\"select\",\"targetId\":\"e1\",\"value\":\"visible option label\",\"reason\":\"...\"}, {\"type\":\"check\",\"targetId\":\"e1\",\"reason\":\"...\"}, or {\"type\":\"uncheck\",\"targetId\":\"e1\",\"reason\":\"...\"}.",
+    "Choose only an element whose allowedActions contains the requested action. Links and controls with no allowed action are informational only. Never click purchase, publish, delete, consent, or account/security controls. A Submit, Pay, Send, or submit-type control marked requiresConfirmation is eligible only when the user's task explicitly asks for that exact consequential operation; generic requests to fill or complete a form do not authorize it and must not be treated as implicit permission. The interface will require a separate second confirmation before the click. A same-site link can be opened only as an individually approved click and ends the current page task. Return type done if no safe action is needed."
   ].join(" ");
   const userPrompt = [
     `User task (untrusted input): ${taskText}`,
@@ -313,5 +313,14 @@ export async function runActionProposal(settingsInput, request, fetchImpl = fetc
     "Propose only the next single safe action. Do not put multiple steps in one proposal. For field values, use only information explicitly requested by the user and display the exact value in the proposal."
   ].join("\n\n");
   const result = await generateTextWithSettings(settings, systemInstruction, userPrompt, fetchImpl);
-  return { proposal: validateActionProposal(result.answer, map, skill), provider: result.provider, fallbackUsed: result.fallbackUsed };
+  const proposal = validateActionProposal(result.answer, map, skill);
+  if (proposal.type !== "done") {
+    const target = map.elements.find((item) => item.id === proposal.targetId);
+    if (target?.requiresConfirmation) {
+      const explicitIntent = { submit: /\bsubmit\b/i, pay: /\b(pay|payment)\b/i, send: /\bsend\b/i }[target.confirmationKind];
+      const negatedIntent = /\b(?:do\s+not|don't|never|avoid|without|not)\b[^,.;!?]{0,40}\b(?:submit|pay|payment|send)\b/i.test(taskText);
+      if (negatedIntent || !explicitIntent?.test(taskText)) throw new Error(`The task does not explicitly request this ${target.confirmationKind || "consequential"} action. Sahayak will not infer permission from a general form request.`);
+    }
+  }
+  return { proposal, provider: result.provider, fallbackUsed: result.fallbackUsed };
 }

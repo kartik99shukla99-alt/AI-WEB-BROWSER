@@ -95,18 +95,37 @@ flowchart TD
 
 ## 5. Interactive map and action safety
 
+| Scan and badge cases | Expected behavior |
+| --- | --- |
+| No scan has been run, or scan fails | Show waiting or failed status and no fabricated list. Do not create target actions from stale rows. |
+| Visible control is disabled, read-only, unlabeled, or blocked by policy | Show an informational/safety state when it has a usable visible label; do not allow it as a selected action target. |
+| DOM changes after a scan | Keep the list clearly tied to its snapshot; hide badges for detached/offscreen targets and reject focus or execution for stale targets. Require a new scan. |
+| Page scrolls or layout changes | Reposition temporary badges against their mapped controls without changing page layout. |
+| User clears badges | Remove only the Sahayak overlay and reset the selected planning target. Never remove or restyle page-owned elements. |
+| User selects a row as the planning target | Constrain the next model proposal to that exact snapshot ID. Reject the request if the ID is absent or stale. |
+| Same-site link is selected | Permit only a current-tab HTTP(S) link after individual approval; stop the task after navigation so the user can review the new page. |
+| External or new-tab link is detected | Show it in the map as informational; do not propose an automated click. |
+
 | Scenario | Required behavior |
 | --- | --- |
 | No actionable controls are found | Tell the user no supported controls were detected; allow page Q&A or manual interaction. |
 | Many controls or repeated identical labels | Bound the map and include enough visible context (role, nearby label) to disambiguate. If still ambiguous, request user guidance. |
-| Control is hidden, covered, off-screen, disabled, or read-only | Exclude it or reject at execution time. Never target it based only on model output. |
+| Control is hidden or off-screen | Exclude it from the visible scan and reject it if it becomes unavailable before execution. |
+| Click target is covered by another page element | Mark it informational during scanning and recheck hit testing immediately before execution. Do not click through the covering element. |
+| Control is disabled or read-only | It may appear with its state for explanation but must not be offered as an action target. |
 | Target is inside a cross-origin iframe or shadow DOM the script cannot safely access | Mark unsupported and do not bypass browser isolation. |
 | Locator or element ID becomes stale after a DOM update | Reject the action and rebuild the map. Do not resolve by a broad selector or nearest-match heuristic. |
 | Target label changes after proposal | Invalidate approval and ask for a fresh proposal. |
 | A click triggers navigation or a new tab unexpectedly | Record the click result, stop the current task, and require fresh user context/approval before doing anything on the destination. |
-| A click is on a submit, purchase, send, publish, delete, or security/account control | Block in the initial release, even if the model rates it low risk or the user saved a skill for it. |
+| A click is on a submit-type, Submit, Pay, or Send control | Require the ordinary per-action approval followed by a separate, clearly worded confirmation. Expire the extra confirmation quickly and recheck the page and target before execution. |
+| A click is on a purchase, publish, delete, consent, or security/account control | Block it even if the model rates it low risk or the user saved a skill for it. |
 | Fill value is empty, too long, or invalid for the control | Reject or ask the user to revise it; do not truncate into a potentially different value without notice. |
-| Input is password, payment, authentication, token, or unclear/ambiguous sensitive field | Never inspect/use profile value or fill it. Exclude it from the map and block if discovered later. |
+| Input is password, payment, authentication, token, or unclear/ambiguous sensitive field | Show only a protected/blocked marker and safe label metadata; never inspect its value, use a profile value, or fill it. Recheck immediately before execution. |
+| Browser agent is opened on an origin missing from the exact-origin allowlist while restriction is enabled | Block scan, proposal, focus, and execution with `not_allowlisted`. Localhost and 127.0.0.1 are built in; page chat and summaries remain available on supported non-sensitive pages. |
+| Allowlist restriction is disabled | Permit agent actions on regular supported pages after Chrome site access; still apply sensitive URL, protected field, action-risk, and per-action approval rules. |
+| A sensitive origin is added to the allowlist or an allowlisted page later becomes sensitive | The exact origin may remain listed for user visibility, but mark it as sensitive and block the operation as `sensitive_page`; sensitive classification always takes precedence over the allowlist. |
+| An allowlist entry contains a path, credentials, wildcard, unsupported scheme, duplicate, or too many entries | Reject malformed additions; store canonical exact HTTP(S) origins only. Never broaden an origin implicitly. |
+| An origin is removed while a proposal is pending | Recheck allowlist membership at approval and execution; invalidate the proposal and do not perform the action. |
 | Form includes consent, legal attestation, or terms checkbox | Do not decide or check on the user's behalf. Require manual user action. |
 | Checkbox/radio state is already the requested state | Treat as no-op and report it; do not toggle it into the opposite state. |
 | Dropdown option is unavailable or label matching is ambiguous | Do not choose the nearest option. Ask the user or leave it untouched. |
@@ -124,6 +143,7 @@ flowchart TD
 | User presses Skip | Record the skip and do not execute that action. Any next proposal must be based on a fresh state and task context. |
 | User presses Stop while a provider call is running | Cancel when possible and ensure any late provider result cannot create an executable pending action. |
 | User presses Stop during or immediately after execution | Do not start another action. Report whether the current action completed, failed, or has uncertain status. |
+| User switches to another Sahayak view while an action task is running | Keep the header Stop control available and able to cancel pending proposals immediately. |
 | Panel closes while an action is pending | Expire approval; reopening the panel must not execute it. |
 | Log storage is full or unavailable | Keep safety behavior unchanged. Show that history could not be saved; never treat missing log as approval. |
 | User clears history during an active task | Clear stored history and keep task execution state separate; do not recreate erased entries silently. |
@@ -143,6 +163,15 @@ flowchart TD
 | Skill prompt contains injected instructions or arbitrary code | Treat it as untrusted template data, sanitize/validate allowed fields, and reject executable content. |
 | Skill is used on a different page than expected | Re-evaluate page eligibility and targets from scratch. A saved skill is not a permission grant. |
 | Multiple skills match the task | Ask the user to choose; do not combine skills or permissions automatically. |
+| Google OAuth is canceled, denied, or returns a mismatched state | Keep the user signed out, leave local data untouched, and show a recoverable message. Never accept a callback with a missing or incorrect state value. |
+| Firebase/OAuth identifiers are blank or invalid | Disable sign-in and explain the exact local configuration file; do not show a false signed-in state. |
+| User denies Firebase host access or the network is offline | Keep local features available, do not upload queued local data, and report sync failure without discarding local changes. |
+| Firebase Google provider or Firestore rules are not configured | Show the provider/rules error and keep sync disabled; never weaken database rules as a fallback. |
+| User signs in on a device with existing cloud data | Present explicit local-versus-cloud choices before overwriting either copy. Keep API keys from the current device when applying cloud settings. |
+| Chrome restarts and clears the auth session | Require Google sign-in again; preserve local data and ask the user to review local/cloud copies before resuming sync. |
+| Cloud document is malformed, oversized, or has unknown fields | Reject or safely normalize it, preserve current local data, and never execute cloud skill content without the normal validation and approval path. |
+| Sync payload contains a provider API key or unknown provider setting | Omit it client-side; Firestore rules reject unapproved top-level/provider fields. API keys remain device-local. |
+| User deletes cloud data or signs out during a sync request | Stop subsequent sync attempts, report the result, and leave local profile, skills, and keys unchanged. |
 
 ## 8. UI, accessibility, and internationalization
 
@@ -175,4 +204,5 @@ flowchart TD
 | Phase 2: assistant and providers | Prompt injection, grounding, language, provider failures, YouTube access, payload limits. |
 | Phase 3: screenshots and actions | Capture scope, visual limits, stale maps, protected fields, approval expiry, duplicate clicks, uncertain outcomes. |
 | Phase 4: profile and release | Data sensitivity, skill validation, storage migration, accessibility, packaging, privacy documentation. |
+| Phase 5: voice and account sync | Microphone permission denial, Chrome speech service limitations, OAuth cancellation/state checks, Firebase rules, local/cloud conflicts, per-device API keys, offline sync, sign-out, and cloud-data deletion. |
 

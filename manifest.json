@@ -4,12 +4,17 @@
   "version": "0.1.0",
   "description": "Understand the current page from a Chrome side panel.",
   "minimum_chrome_version": "116",
-  "permissions": ["activeTab", "scripting", "storage", "contextMenus", "sidePanel", "permissions"],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxz9dvqbAky9l7mdrgoizprFzSw2fBDF/E1xT7MZ8Df2D0ZwKiObuwnVzUY1hFjGnnQr8GusVzbOk0FbQbXPVtnqHASyVG1AauWW0juPsp26NHVxJ8jtURbhzzCpnwBavP/ROht3IDPEHxs56iOe3IpdG+jLrSp2xpiEM/9FEiwtNAh+CaMNSeBmLdf0fBGCpJ29iNu8Yf04v8uubANF4KV0ML0BnJujkM8xYNS/d5AUHSc/7jC2jEacD560yks8zVz9/ShZVAtwWdXHVDzMjqcV58+/4NuF+Ng0qVDLCkFNO+fq/SEVoirPzLHMEeb0pWZup/qqo4sP3zKzbqtP3UwIDAQAB",
+  "permissions": ["activeTab", "scripting", "storage", "contextMenus", "sidePanel", "permissions", "identity"],
   "optional_host_permissions": [
     "http://*/*",
     "https://*/*",
     "https://generativelanguage.googleapis.com/*",
-    "https://api.groq.com/*"
+    "https://api.groq.com/*",
+    "https://oauth2.googleapis.com/*",
+    "https://identitytoolkit.googleapis.com/*",
+    "https://securetoken.googleapis.com/*",
+    "https://firestore.googleapis.com/*"
   ],
   "background": {
     "service_worker": "src/background/service-worker.js",

@@ -7,8 +7,11 @@ test("service worker validates requests and binds extraction to the requested pa
   let activeTab = { id: 7, windowId: 1, url: "https://example.com/article" };
   let injected = 0;
   let actionsExecuted = 0;
+  let badgesCleared = 0;
+  const focusedTargets = [];
   let screenshotsCaptured = 0;
-  const local = { preferences: { language: "en" } };
+  let injectionError = null;
+  const local = { preferences: { language: "en" }, agentAllowlist: ["https://example.com"], agentRestrictToAllowlist: false };
   const session = {};
   const extensionId = "sahayak-test-extension";
 
@@ -26,7 +29,18 @@ test("service worker validates requests and binds extraction to the requested pa
       get: async () => activeTab,
       sendMessage: async (_tabId, message) => {
         if (message.type === MessageType.ACTION_MAP) {
-          return { ok: true, map: { snapshotId: "snapshot-1", url: activeTab.url, elements: [{ id: "e1", role: "input", label: "Name", type: "text", allowedActions: ["fill"] }] } };
+          return { ok: true, map: { snapshotId: "snapshot-1", url: activeTab.url, elements: [
+            { id: "e1", number: 0, role: "input", label: "Name", type: "text", state: "enabled", safeToInteract: true, allowedActions: ["fill"] },
+            { id: "e2", number: 1, role: "button", label: "Send", type: "button", state: "enabled", safeToInteract: true, allowedActions: ["click"], requiresConfirmation: true, confirmationKind: "send" }
+          ] } };
+        }
+        if (message.type === MessageType.ACTION_CLEAR_BADGES) {
+          badgesCleared += 1;
+          return { ok: true };
+        }
+        if (message.type === MessageType.ACTION_FOCUS) {
+          focusedTargets.push(message.payload.targetId);
+          return { ok: true, result: { ok: true } };
         }
         if (message.type === MessageType.ACTION_EXECUTE) {
           actionsExecuted += 1;
@@ -47,7 +61,7 @@ test("service worker validates requests and binds extraction to the requested pa
       },
       onRemoved: { addListener() {} }
     },
-    scripting: { executeScript: async () => { injected += 1; } },
+    scripting: { executeScript: async () => { if (injectionError) throw injectionError; injected += 1; } },
     storage: {
       local: {
         get: async (key) => typeof key === "string" ? { [key]: local[key] } : Object.fromEntries(key.map((name) => [name, local[name]])),
@@ -73,6 +87,16 @@ test("service worker validates requests and binds extraction to the requested pa
     assert.equal(injected, 1);
   });
 
+  await t.test("reports a clear site-access permission requirement when Chrome blocks injection", async () => {
+    activeTab = { ...activeTab, url: "https://news.example/article" };
+    injectionError = new Error("Missing host permission for the tab");
+    const response = await invoke(makeMessage(MessageType.GET_PAGE_CONTEXT, { tabId: 7 }));
+    assert.equal(response.ok, false);
+    assert.equal(response.code, "site_access_required");
+    assert.match(response.error, /choose allow site access/i);
+    injectionError = null;
+  });
+
   await t.test("rejects restricted pages without injecting", async () => {
     activeTab = { ...activeTab, url: "chrome://settings" };
     const response = await invoke(makeMessage(MessageType.GET_PAGE_CONTEXT));
@@ -89,6 +113,33 @@ test("service worker validates requests and binds extraction to the requested pa
     const refreshed = await invoke(makeMessage(MessageType.GET_PAGE_CONTEXT, { tabId: 7 }));
     assert.equal(refreshed.ok, true, refreshed.error);
     assert.equal(refreshed.context.url, "https://example.com/after-settings");
+  });
+
+  await t.test("scans the active page and returns numbered, stateful controls", async () => {
+    activeTab = { ...activeTab, url: "https://example.com/practice" };
+    const response = await invoke(makeMessage(MessageType.ACTION_SCAN, { tabId: 7 }));
+    assert.equal(response.ok, true, response.error);
+    assert.equal(response.url, activeTab.url);
+    assert.equal(response.map.elements[0].number, 0);
+    assert.equal(response.map.elements[0].state, "enabled");
+    assert.equal(response.map.elements[0].safeToInteract, true);
+  });
+
+  await t.test("focuses a scanned control and clears only page badges", async () => {
+    activeTab = { ...activeTab, url: "https://example.com/practice" };
+    const focused = await invoke(makeMessage(MessageType.ACTION_FOCUS, { tabId: 7, targetId: "e1", snapshotId: "snapshot-1" }));
+    assert.equal(focused.ok, true, focused.error);
+    assert.deepEqual(focusedTargets, ["e1"]);
+    const cleared = await invoke(makeMessage(MessageType.ACTION_CLEAR_BADGES, { tabId: 7 }));
+    assert.equal(cleared.ok, true, cleared.error);
+    assert.equal(badgesCleared, 1);
+  });
+
+  await t.test("allows agent scans on regular sites by default", async () => {
+    activeTab = { ...activeTab, url: "https://news.example/article" };
+    const response = await invoke(makeMessage(MessageType.ACTION_SCAN, { tabId: 7 }));
+    assert.equal(response.ok, true, response.error);
+    activeTab = { ...activeTab, url: "https://example.com/practice" };
   });
 
   await t.test("rejects messages from another extension", async () => {
@@ -114,6 +165,44 @@ test("service worker validates requests and binds extraction to the requested pa
     }));
     assert.equal(saved.ok, true);
     assert.equal(local.providerSettings.geminiApiKey, "test-key");
+  });
+
+  await t.test("stores exact origins and marks sensitive entries as blocked", async () => {
+    const current = await invoke(makeMessage(MessageType.GET_AGENT_ALLOWLIST));
+    assert.deepEqual(current.origins, ["https://example.com"]);
+    assert.equal(current.restrictToAllowlist, false);
+    const saved = await invoke(makeMessage(MessageType.SAVE_AGENT_ALLOWLIST, { origins: ["https://demo.example"], restrictToAllowlist: true }));
+    assert.equal(saved.ok, true, saved.error);
+    assert.deepEqual(local.agentAllowlist, ["https://demo.example"]);
+    assert.equal(local.agentRestrictToAllowlist, true);
+    const sensitiveOrigin = await invoke(makeMessage(MessageType.SAVE_AGENT_ALLOWLIST, { origins: ["https://payments.example"], restrictToAllowlist: true }));
+    assert.equal(sensitiveOrigin.ok, true, sensitiveOrigin.error);
+    assert.deepEqual(sensitiveOrigin.sensitiveOrigins, ["https://payments.example"]);
+    assert.deepEqual(local.agentAllowlist, ["https://payments.example"]);
+    local.agentAllowlist = ["https://example.com"];
+    local.agentRestrictToAllowlist = true;
+  });
+
+  await t.test("blocks agent scans on unlisted origins and sensitive pages before reading", async () => {
+    activeTab = { ...activeTab, url: "https://news.example/article" };
+    const unlisted = await invoke(makeMessage(MessageType.ACTION_SCAN, { tabId: 7 }));
+    assert.equal(unlisted.ok, false);
+    assert.equal(unlisted.code, "not_allowlisted");
+    activeTab = { ...activeTab, url: "https://bank.example/login" };
+    const sensitive = await invoke(makeMessage(MessageType.GET_PAGE_CONTEXT, { tabId: 7 }));
+    assert.equal(sensitive.ok, false);
+    assert.equal(sensitive.code, "sensitive_page");
+    const chat = await invoke(makeMessage(MessageType.ASSISTANT_REQUEST, { request: { task: "summarize", language: "en", history: [] } }));
+    assert.equal(chat.ok, false);
+    assert.equal(chat.code, "sensitive_page");
+    const screenshot = await invoke(makeMessage(MessageType.SCREENSHOT_QUESTION, { question: "What is visible?", tabId: 7 }));
+    assert.equal(screenshot.ok, false);
+    assert.equal(screenshot.code, "sensitive_page");
+    assert.equal(screenshotsCaptured, 0);
+    const agent = await invoke(makeMessage(MessageType.ACTION_PROPOSE, { taskId: "sensitive-agent", taskText: "Click next" }));
+    assert.equal(agent.ok, false);
+    assert.equal(agent.code, "sensitive_page");
+    activeTab = { ...activeTab, url: "https://example.com/practice" };
   });
 
   await t.test("stores local profile fields and validates saved skills", async () => {
@@ -217,7 +306,22 @@ test("service worker validates requests and binds extraction to the requested pa
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"type":"fill","targetId":"e1","value":"Asha","reason":"Enter the requested name"}' }] } }] }) });
     try {
-      const proposed = await invoke(makeMessage(MessageType.ACTION_PROPOSE, { taskId: "task-1", taskText: "Fill the name" }));
+      const emptySelection = await invoke(makeMessage(MessageType.ACTION_PROPOSE, { taskId: "task-empty", taskText: "Use selected controls", targetRefs: [] }));
+      assert.equal(emptySelection.ok, true, emptySelection.error);
+      assert.equal(emptySelection.done, true);
+      assert.match(emptySelection.reason, /all selected controls/i);
+
+      const staleSelection = await invoke(makeMessage(MessageType.ACTION_PROPOSE, {
+        taskId: "task-stale", taskText: "Fill the name",
+        targetRefs: [{ id: "e1", label: "Changed label", role: "input", type: "text" }]
+      }));
+      assert.equal(staleSelection.ok, false);
+      assert.match(staleSelection.error, /changed|no longer safe/i);
+
+      const proposed = await invoke(makeMessage(MessageType.ACTION_PROPOSE, {
+        taskId: "task-1", taskText: "Fill the name",
+        targetRefs: [{ id: "e1", label: "Name", role: "input", type: "text" }]
+      }));
       assert.equal(proposed.ok, true);
       assert.equal(actionsExecuted, 0);
 
@@ -244,6 +348,32 @@ test("service worker validates requests and binds extraction to the requested pa
       const afterStop = await invoke(makeMessage(MessageType.ACTION_APPROVE, { proposalId: stoppedProposal.proposalId }));
       assert.equal(afterStop.ok, false);
       assert.equal(actionsExecuted, 1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  await t.test("consequential browser actions need two approvals", async () => {
+    activeTab = { ...activeTab, url: "https://example.com/practice" };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (_url, options) => {
+      const prompt = JSON.parse(options.body).contents[0].parts[0].text;
+      const text = prompt.includes("Send this practice message")
+        ? '{"type":"click","targetId":"e2","reason":"Send the requested practice message"}'
+        : '{"type":"done","reason":"No action"}';
+      return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text }] } }] }) };
+    };
+    try {
+      const proposed = await invoke(makeMessage(MessageType.ACTION_PROPOSE, { taskId: "task-confirm", taskText: "Send this practice message" }));
+      assert.equal(proposed.ok, true, proposed.error);
+      assert.equal(actionsExecuted, 1);
+      const firstApproval = await invoke(makeMessage(MessageType.ACTION_APPROVE, { proposalId: proposed.proposalId }));
+      assert.equal(firstApproval.ok, true, firstApproval.error);
+      assert.equal(firstApproval.requiresConfirmation, true);
+      assert.equal(actionsExecuted, 1);
+      const secondApproval = await invoke(makeMessage(MessageType.ACTION_APPROVE, { proposalId: proposed.proposalId, confirmed: true }));
+      assert.equal(secondApproval.ok, true, secondApproval.error);
+      assert.equal(actionsExecuted, 2);
     } finally {
       globalThis.fetch = originalFetch;
     }

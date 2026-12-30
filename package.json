@@ -9,6 +9,7 @@
   "scripts": {
     "build": "esbuild ./src/content/index.js --bundle --format=iife --outfile=dist/content.js",
     "build:watch": "esbuild ./src/content/index.js --bundle --format=iife --outfile=dist/content.js --watch",
+    "practice": "node scripts/practice-server.js",
     "test": "node --test",
     "release:package": "npm run build && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1"
   },
