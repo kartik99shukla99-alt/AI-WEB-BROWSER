@@ -43,6 +43,12 @@ flowchart TD
 | Multiple windows or duplicate tabs are open | Use the exact tab/window ID associated with the request and approval; never infer from whichever tab is active later. |
 | Browser is offline or extension has no required permission | Explain the missing capability and provide setup/permission guidance; do not enter a retry loop. |
 | Page is `chrome://`, extension, Chrome Web Store, PDF viewer, local file, or another restricted origin | Decline unsupported extraction/action. Do not attempt to bypass Chrome restrictions. |
+| A regular HTTP(S) site has no host permission or temporary `activeTab` access expired | Do not extract text or scan controls. Show **Allow Sahayak to read this site** and **Not now**. Request only the current site's host permission from the Allow click; refresh context after Chrome grants it. |
+| Current page is a news, education, or other ordinary HTTP(S) site | Use the same per-site permission flow; do not gate access by website category. |
+| User chooses **Not now** or Chrome denies the request | Keep page context unavailable, do not scan or run actions, and explain that access was not granted. Allow retry from a new user click. |
+| Permission expires between page-context load and Browser Actions scan | Return `site_access_required` and show the shared page-card prompt. Never throw an undefined-helper error or claim that zero controls were found. |
+| URL is classified as sensitive (banking, payment, health, identity, or sign-in) | Apply the safety block before requesting host access. A Chrome permission grant or action allowlist entry must not override this block. |
+| Browser or organization policy prevents granting the site's permission | Keep the page unread and report that Chrome did not grant access. |
 | Permission is revoked while the panel is open | Stop affected operations and explain how to restore the permission. |
 
 ## 2. Page extraction and selected content

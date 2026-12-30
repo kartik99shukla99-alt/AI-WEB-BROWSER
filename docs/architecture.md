@@ -110,7 +110,9 @@ Exact framework and build tooling can be selected during implementation; these b
 
 ### Permission approach
 
-Request only permissions needed for the shipped features: side panel, active tab interaction, local storage, context menus, and scripting/content-script access as appropriate. Prefer `activeTab` and explicit user invocation over broad persistent host access. Declare provider host permissions only for providers actually used. Document why each permission is needed in the release README.
+Request only permissions needed for the shipped features: side panel, active tab interaction, local storage, context menus, identity, and scripting/content-script access as appropriate. The manifest declares optional HTTP(S) host patterns so the extension can support ordinary websites without requesting access at install time. Request only the current page's scheme and host after the user presses **Allow Sahayak to read this site**; do not request all-site access in one prompt. This path is category-neutral and works the same for news, education, and other ordinary sites.
+
+If `chrome.scripting.executeScript` reports missing page access, the service worker returns `site_access_required`. The page-context card and Browser Actions scan path show the shared **Allow / Not now** prompt. **Allow** requests Chrome host permission directly from that user click, then refreshes page context; the user can scan again. **Not now** leaves page content unread and browser actions unavailable. Chrome internal pages and Chrome Web Store pages are unsupported and must not show an allow prompt. Sensitive-page classification runs first and remains blocked regardless of granted host permission.
 
 ### Safety policy
 

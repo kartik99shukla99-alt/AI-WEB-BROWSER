@@ -65,6 +65,7 @@ flowchart TD
 5. Implement page title, URL, selected text, and readable article extraction. Use a cloned document with Readability where possible; bound the returned text and avoid collecting hidden form values.
 6. Add a versioned local storage repository and save language/preferences.
 7. Add the context-menu entry needed for selected-text quick actions, routing it to the side panel with the selection context when supported.
+8. Add a shared per-site **Allow / Not now** prompt when Chrome blocks injection on a regular HTTP(S) page. Request only the current site after the user's click; use the same prompt for page-context loading and scan-time access failures.
 
 ### Deliverables
 
@@ -79,6 +80,8 @@ flowchart TD
 - The side panel opens on a supported desktop Chrome tab.
 - The panel can show the active page title and request page text/selection through the worker and content script.
 - Restricted pages are rejected before page content is used.
+- News, education, and other ordinary HTTP(S) sites use the same permission request path; declining keeps page text unread and actions unavailable.
+- Chrome internal, Web Store, and safety-classified sensitive pages do not offer a misleading access prompt.
 - The language preference persists after closing and reopening the panel.
 
 ## Phase 2 — Page assistant and AI providers
@@ -137,9 +140,10 @@ flowchart TD
 5. Draw numbered badges in a temporary, pointer-transparent Sahayak overlay that does not change page layout. Reposition badges after page movement or DOM changes. **Clear Badges** removes only the Sahayak overlay. Reject focus or action requests when a target or page snapshot is stale.
 6. Define and validate the structured action proposal schema. Permit one typed operation at a time: click, fill, select, check, or uncheck. Same-origin HTTP(S) links may be clicked only after individual approval and must open in the current tab; external links and new-tab links are informational. Reject arbitrary code, selectors, and model-provided navigation destinations.
 7. Add safety checks for page eligibility, optional exact-origin agent allowlisting, target type, protected/ambiguous inputs, action risk, and high-consequence actions. Submit-type, Submit, Pay, and Send controls require normal approval plus a separate confirmation; deletion, purchase, publication, consent, and account/security changes remain blocked. A visible control can be listed while still being marked informational or blocked.
-8. Present one pending action at a time with **Approve**, **Skip**, and **Stop** controls. Show the current step and a running action-plan history with proposed, awaiting approval, completed, skipped, stopped, and failed states. Bind approval to the action, task, tab, and current page snapshot.
-9. On approval, recheck tab/origin/target/visibility/enabled state and execute exactly that action through the content script. Refresh the control map before proposing a following step; never run multiple actions from one approval.
-10. Add local action history distinguishing proposed, approved, skipped, stopped, rejected, and performed outcomes. Do not persist proposed field values in the action log.
+8. Route scan-time `site_access_required` failures through the shared page-card permission prompt. Decline or Chrome denial leaves the map unavailable and does not fabricate zero controls.
+9. Present one pending action at a time with **Approve**, **Skip**, and **Stop** controls. Show the current step and a running action-plan history with proposed, awaiting approval, completed, skipped, stopped, and failed states. Bind approval to the action, task, tab, and current page snapshot.
+10. On approval, recheck tab/origin/target/visibility/enabled state and execute exactly that action through the content script. Refresh the control map before proposing a following step; never run multiple actions from one approval.
+11. Add local action history distinguishing proposed, approved, skipped, stopped, rejected, and performed outcomes. Do not persist proposed field values in the action log.
 
 ### Deliverables
 
@@ -156,6 +160,7 @@ flowchart TD
 - A changed tab or page invalidates a pending approval.
 - Protected inputs and high-risk actions are blocked.
 - Scanning reports disabled and blocked controls as informational, while allowing only validated safe controls to be selected as a planning target.
+- If page access expires before a scan, the shared site-access prompt appears; scan errors never surface an undefined permission helper or pretend the map is empty.
 - Badge numbers and list numbers stay synchronized; clearing badges leaves the page's own layout and styling intact.
 - The log distinguishes proposals from actions that were actually performed.
 

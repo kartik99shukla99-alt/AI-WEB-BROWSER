@@ -16,6 +16,9 @@ Run these checks in desktop Chrome before publishing a GitHub Release. Automated
 - [ ] Run `npm run practice`, open `http://127.0.0.1:4173/safety.html`, and verify password, OTP, and card fields are marked protected while the plain note remains usable.
 - [ ] Verify Submit, Pay, and Send show an extra confirmation after the standard approval; Skip and the persistent header Stop cancel them without triggering the fixture.
 - [ ] Verify browser actions work on a regular public origin by default after Chrome site access.
+- [ ] Revoke Sahayak's access to a regular test site, scan it, and verify the shared **Allow / Not now** prompt appears instead of an empty map or script error.
+- [ ] Choose **Not now** and verify the page remains unread; then choose **Allow**, accept Chrome's site prompt, refresh context, and scan successfully.
+- [ ] Repeat the site-access flow on ordinary news and education sites; verify the prompt is not category-specific.
 - [ ] Turn on **Restrict agent to allowlisted origins**; verify an unlisted origin is blocked, adding that exact origin permits actions, and removing it blocks future scans and proposals.
 - [ ] Verify a sensitive bank/payment/login origin remains blocked even if a stored allowlist entry is present, in both restriction modes.
 - [ ] Verify article summary, chat, and screenshot Q&A still work on a regular supported page regardless of the agent allowlist setting.
