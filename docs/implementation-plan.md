@@ -166,7 +166,7 @@ flowchart TD
 
 ### Manual verification note
 
-The service-worker, provider, and safety checks run in the repository test suite. The local safety fixture is available at `practice/safety.html` through `npm run practice`. The internship-application Apply/Shop/Catalog/Safety and Full name/College/Next fixture remains a separate manual Chrome check before release.
+The service-worker, provider, and safety checks run in the repository test suite. The local safety fixture is available at `practice/safety.html` through `npm run practice`.
 
 ## Phase 4 — Profile, saved skills, hardening, and release
 

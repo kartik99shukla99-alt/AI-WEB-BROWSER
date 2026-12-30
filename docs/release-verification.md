@@ -41,6 +41,6 @@ Run these checks in desktop Chrome before publishing a GitHub Release. Automated
 
 - [ ] Run `npm test` and `npm run release:package`.
 - [ ] Inspect the generated `sahayak-v<version>-chrome.zip` and load its extracted folder with **Load unpacked**.
-- [ ] Replace the placeholder repository links in `docs/index.html` and enable GitHub Pages with GitHub Actions before sharing the landing page.
+- [ ] Verify the landing page links point to the current GitHub repository and latest release before sharing it.
 
 Record the Chrome version, date, and any failures here before publishing. No manual browser checks are marked complete by the automated test run.
